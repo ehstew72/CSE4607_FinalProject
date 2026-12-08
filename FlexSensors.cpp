@@ -171,7 +171,7 @@ void FlexSensors::printCalibration() const
                isCalibrated(f) ? "" : "<-- INVALID: span too small, finger reads 0");
     }
     printf("# Paste into config.h to hard-code:\n");
-    printf("#   const FlexCalibration FLEX_CALIBRATION[NUM_FINGERS] = {\n");
+    printf("#   inline constexpr FlexCalibration FLEX_CALIBRATION[NUM_FINGERS] = {\n");
     for (uint8_t f = 0; f < NUM_FINGERS; f++)
         printf("#       { %3u, %3u },   // %s\n",
                calibration_[f].straight, calibration_[f].bent, FINGER_NAMES[f]);
