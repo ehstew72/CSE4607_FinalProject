@@ -1,6 +1,8 @@
 # ASL Glove Firmware: Code Structure Guide
 
 > Copy of the team's Code Structure Guide doc, kept in the repo. Keep both in sync when the design changes.
+>
+> **This is the `c-version` branch: the firmware is written in plain C.** The `main` branch holds the same firmware in C++. File names here are the C ones (`snake_case`); the three diagrams still show the C++ file names, which map one-to-one (for example `AppStateMachine` = `app_state_machine`).
 
 ## Overview
 
@@ -25,7 +27,7 @@ The code is stacked in layers, and each layer only calls the one below it.
 
 ![Code layers: main down to hardware](images/code-layers.png)
 
-`main.cpp` starts everything and hands each 10 ms tick to the state machine. Only the drivers talk to the chips, so the classifier has no hardware code and can be tested on a laptop. A new device means a new driver and sensor module; the layers above it barely change.
+`main.c` starts everything and hands each 10 ms tick to the state machine. Only the drivers talk to the chips, so the classifier has no hardware code and can be tested on a laptop. A new device means a new driver and sensor module; the layers above it barely change.
 
 ## File-by-file guide
 
@@ -34,18 +36,18 @@ Each file has one job. Most day-to-day changes happen in `config.h`; the other f
 | File | Layer | What it does | Edit it when you want to… |
 | --- | --- | --- | --- |
 | `config.h` | Settings | Pins, timing, display settings, flex calibration, letter templates, recognition thresholds | Paste in a calibration or letter, move a pin, tune recognition or the display |
-| `main.cpp` | Start-up | Sets up USB, the LED chip, the I2C bus (with a device scan), buttons, sensors and the OLED, then runs the main loop | Add a new device to start-up |
-| `AppStateMachine.h/.cpp` | App | The modes: ASL keyboard, mouse, calibration, recording. Serial keys, printed output, and what the OLED should show | Change what a mode does, add a mode or a key |
-| `GloveDisplay.h/.cpp` | App | The OLED screens for each mode, calibration steps and result banners; redraws only when something changes | Change what the screen shows |
-| `GestureClassifier.h/.cpp` | Recognition | Distance to every template, closest letter, thresholds, stability check | Change how letters are matched |
-| `FlexSensors.h/.cpp` | Sensors | Reads 5 fingers, normalizes to 0–255 with the calibration, low-pass filters | Change filtering or normalization |
-| `imu.h/.cpp`, `imu_config.h` | Sensors | Reads the IMU: orientation, gravity, gyro, hand pose, "still" flag (from Alex's repo, converted to C++) | Turn IMU reports on or off, tune stillness |
-| `ADS7830.h/.cpp` | Driver | Talks to the ADC chip over I2C, one channel at a time | Rarely; only for ADC changes |
-| `bno08x.h/.cpp`, `sh2/` | Driver | Talks to the BNO085 over I2C using CEVA's SH-2 library (unmodified, plain C) | Rarely |
-| `Ssd1306.h/.cpp`, `Font5x7.h` | Driver | Talks to the OLED over I2C, one 128-byte page per loop pass; 5×7 pixel font | Rarely; only for a different display |
-| `Button.h/.cpp` | Hardware helper | Debounced push button: one event per press | Change debounce behaviour |
-| `StatusLed.h/.cpp` | Hardware helper | LED blink patterns that never pause the program | Change LED patterns |
-| `CMakeLists.txt` | Build | Lists every source file and library | Add a new `.cpp` or `.c` file |
+| `main.c` | Start-up | Sets up USB, the LED chip, the I2C bus (with a device scan), buttons, sensors and the OLED, then runs the main loop | Add a new device to start-up |
+| `app_state_machine.h/.c` | App | The modes: ASL keyboard, mouse, calibration, recording. Serial keys, printed output, and what the OLED should show | Change what a mode does, add a mode or a key |
+| `glove_display.h/.c` | App | The OLED screens for each mode, calibration steps and result banners; redraws only when something changes | Change what the screen shows |
+| `gesture_classifier.h/.c` | Recognition | Distance to every template, closest letter, thresholds, stability check | Change how letters are matched |
+| `flex_sensors.h/.c` | Sensors | Reads 5 fingers, normalizes to 0–255 with the calibration, low-pass filters | Change filtering or normalization |
+| `imu.h/.c`, `imu_config.h` | Sensors | Reads the IMU: orientation, gravity, gyro, hand pose, "still" flag (from Alex's repo) | Turn IMU reports on or off, tune stillness |
+| `ads7830.h/.c` | Driver | Talks to the ADC chip over I2C, one channel at a time | Rarely; only for ADC changes |
+| `bno08x.h/.c`, `sh2/` | Driver | Talks to the BNO085 over I2C using CEVA's SH-2 library (unmodified, plain C) | Rarely |
+| `ssd1306.h/.c`, `font5x7.h` | Driver | Talks to the OLED over I2C, one 128-byte page per loop pass; 5×7 pixel font | Rarely; only for a different display |
+| `button.h/.c` | Hardware helper | Debounced push button: one event per press | Change debounce behaviour |
+| `status_led.h/.c` | Hardware helper | LED blink patterns that never pause the program | Change LED patterns |
+| `CMakeLists.txt` | Build | Lists every source file and library | Add a new `.c` file |
 | `legacyC_V1/` | Archive | The original C version this project grew from; not built | Never; reference only |
 
 ## What happens every 10 ms
@@ -66,7 +68,7 @@ The glove is always in exactly one state. The MODE button switches between ASL k
 
 ![App state machine: 2 modes, calibration, recording](images/state-machine.png)
 
-No state ever pauses the program: each 10 ms tick moves the current state one small step forward, so the IMU, LED, OLED and serial keys keep working during a calibration countdown. The states are an `enum class` in `AppStateMachine.h`, and each has its own `tick` function in `AppStateMachine.cpp`. The MODE button is ignored while calibrating; RECORDING is a development tool for adding letters and is only reachable from ASL mode.
+No state ever pauses the program: each 10 ms tick moves the current state one small step forward, so the IMU, LED, OLED and serial keys keep working during a calibration countdown. The states are an `enum` (`app_state_t`) in `app_state_machine.h`, and each has its own `tick_...` function in `app_state_machine.c`. Every module is a `struct` plus functions that take a pointer to it, for example `flex_update(&flex)`. The MODE button is ignored while calibrating; RECORDING is a development tool for adding letters and is only reachable from ASL mode.
 
 ## Using it: keys, output and LED
 
@@ -207,7 +209,7 @@ The next milestone is real per-letter templates recorded on the finished glove; 
 - Five flex sensors cannot separate letters that differ only by thumb position (A, S, E, M, N, T) or finger spread (U, V, R).
 - Letters that differ by orientation (G/Q, K/P, H/U) need the gravity weight turned on; letters with motion (J, Z) need a gyro-based motion check that is not written yet.
 - The L, V, W templates are estimates until re-recorded.
-- The IMU stillness timing (`STILL_MS` in `imu.cpp`) is 50 ms, while its comment says about 250 ms; raise it if letters confirm while the hand is still settling.
+- The IMU stillness timing (`STILL_MS` in `imu.c`) is 50 ms, while its comment says about 250 ms; raise it if letters confirm while the hand is still settling.
 
 **Next steps, in order**
 
@@ -218,4 +220,4 @@ The next milestone is real per-letter templates recorded on the finished glove; 
 5. Mouse mode: cursor movement from the gyro.
 6. BLE keyboard output, sending keys only where a letter is typed, so a held letter sends one key.
 
-**Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. To go back, run `git checkout <tag> -- .` in the project folder.
+**Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. Branch `c-version` = the same firmware converted to plain C. To go back, run `git checkout <tag> -- .` in the project folder.

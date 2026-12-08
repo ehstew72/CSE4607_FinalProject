@@ -36,20 +36,20 @@ pico_sdk_init()
 # Add executable. Default name is the project name, version 0.1
 
 add_executable(ADC_Test
-        main.cpp
-        AppStateMachine.cpp
-        GestureClassifier.cpp
-        FlexSensors.cpp
-        ADS7830.cpp
-        Button.cpp
-        StatusLed.cpp
-        Ssd1306.cpp
-        GloveDisplay.cpp
-        imu.cpp
-        bno08x.cpp
+        main.c
+        app_state_machine.c
+        gesture_classifier.c
+        flex_sensors.c
+        ads7830.c
+        button.c
+        status_led.c
+        ssd1306.c
+        glove_display.c
+        imu.c
+        bno08x.c
         )
 
-# CEVA SH-2 library (plain C, unmodified) used by bno08x.cpp
+# CEVA SH-2 library (plain C, unmodified) used by bno08x.c
 add_subdirectory(sh2)
 
 # Warnings for our own sources (the sh2 library target is not affected)

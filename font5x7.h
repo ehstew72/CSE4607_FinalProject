@@ -1,18 +1,20 @@
-// Font5x7.h - Classic 5x7 pixel ASCII font (characters 0x20 ' ' to 0x7E '~')
+// font5x7.h - Classic 5x7 pixel ASCII font (characters 0x20 ' ' to 0x7E '~')
 //
 // Each character is 5 columns, left to right. In each column byte, bit 0 is
 // the TOP pixel and bit 6 the bottom one (the SSD1306 stores pixels the same
 // way, 8 rows per byte). Characters are drawn 6 pixels apart (1 blank column).
-#pragma once
+#ifndef FONT5X7_H
+#define FONT5X7_H
 
 #include <stdint.h>
 
-inline constexpr uint8_t FONT_FIRST_CHAR = 0x20;
-inline constexpr uint8_t FONT_LAST_CHAR  = 0x7E;
-inline constexpr uint8_t FONT_WIDTH      = 5;
-inline constexpr uint8_t FONT_HEIGHT     = 7;
+#define FONT_FIRST_CHAR 0x20
+#define FONT_LAST_CHAR  0x7E
+#define FONT_WIDTH      5
+#define FONT_HEIGHT     7
 
-inline constexpr uint8_t FONT5X7[][FONT_WIDTH] = {
+// Only ssd1306.c includes this file, so the table exists once.
+static const uint8_t FONT5X7[][FONT_WIDTH] = {
     { 0x00, 0x00, 0x00, 0x00, 0x00 },  // ' '
     { 0x00, 0x00, 0x5F, 0x00, 0x00 },  // !
     { 0x00, 0x07, 0x00, 0x07, 0x00 },  // "
@@ -110,5 +112,7 @@ inline constexpr uint8_t FONT5X7[][FONT_WIDTH] = {
     { 0x08, 0x04, 0x08, 0x10, 0x08 },  // ~
 };
 
-static_assert(sizeof(FONT5X7) / sizeof(FONT5X7[0]) == FONT_LAST_CHAR - FONT_FIRST_CHAR + 1,
+_Static_assert(sizeof(FONT5X7) / sizeof(FONT5X7[0]) == FONT_LAST_CHAR - FONT_FIRST_CHAR + 1,
               "font must cover every character from ' ' to '~'");
+
+#endif
