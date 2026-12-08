@@ -16,10 +16,6 @@
 #include "sh2.h"
 #include "sh2_SensorValue.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 typedef struct {
     i2c_inst_t *i2c;   // i2c0 or i2c1 (must match the SDA/SCL pins)
     uint sda_pin;
@@ -46,9 +42,5 @@ bool bno08x_poll(sh2_SensorValue_t *out);
 // True (once) if the sensor reset itself since the last call. A reset turns
 // every report off, so the caller must enable them again.
 bool bno08x_was_reset(void);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

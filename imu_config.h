@@ -4,8 +4,7 @@
 // PURPOSE
 //   This is the only file you edit to change what the IMU sends. Each line is
 //   one BNO08x (SH-2) report; the value is its rate in Hz, or OFF.
-//   Setting one to OFF stops it on the sensor and drops it from the serial
-//   screen and the CSV stream for tools/imu_logger.py.
+//   Setting one to OFF stops it on the sensor.
 //
 // CURRENT SETUP (IMU on the back of the hand)
 //     Game Rotation Vector  -> quaternion -> hand pose (palm/finger direction)
@@ -35,5 +34,9 @@
 // (shown in deg/s on screen and in the CSV), with the chip's bias removed.
 // Stops at ~0 when the hand stops. Fills imu.gyro. Max ~400 Hz.
 #define IMU_GYROSCOPE_CALIBRATED_HZ   ON
+
+// No report for this long = the IMU stopped answering and the glove pauses
+// (reports come every 10 ms, so this is ~50 missed in a row).
+#define IMU_TIMEOUT_MS                500
 
 #endif

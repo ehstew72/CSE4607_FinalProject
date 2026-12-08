@@ -5,14 +5,19 @@
 //   Hides the SH-2 details from main(): find the sensor, turn on the reports
 //   chosen in imu_config.h, read them, and keep the latest values in one
 //   imu_data_t struct. Also works out the hand pose (palm/finger direction)
-//   and whether the hand is holding still, and prints everything (serial
-//   screen or CSV for tools/imu_logger.py).
+//   and whether the hand is holding still.
+//
+// THE IMU IS REQUIRED
+//   There is no reconnecting. main() retries imu_init() until the sensor
+//   answers; after that, imu_alive() goes false if it stops sending, and the
+//   app pauses until the glove is reset.
 //
 // TYPICAL USE
-//   imu_init(&cfg);              // once
-//   imu_data_t imu = {0};
+//   imu_data_t imu;
+//   while (!imu_init(&imu, &cfg)) sleep_ms(1000);   // once, at start-up
 //   while (1) {
 //       imu_update(&imu);        // as often as possible
+//       if (!imu_alive(&imu)) ... pause ...
 //       if (imu.still) ... use imu.pose.palm / imu.pose.fingers ...
 //   }
 // =============================================================================
@@ -23,10 +28,6 @@
 #include <stdint.h>
 #include "bno08x.h"
 #include "imu_config.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 typedef struct { float x, y, z; } imu_vec3_t;
 typedef struct { float r, i, j, k; } imu_quat_t;   // r = real part
@@ -46,6 +47,8 @@ typedef struct { imu_dir_t palm, fingers; } imu_pose_t;
 
 // Latest value of each enabled report. A field stays 0 if its report is OFF.
 typedef struct {
+    uint32_t last_report_ms;     // when the last reading arrived (ms since boot)
+
     // From the Game Rotation Vector
     imu_quat_t quat;             // unit quaternion: the real orientation data
     uint8_t accuracy;           // status bits: 0 = unreliable ... 3 = high
@@ -61,15 +64,20 @@ typedef struct {
     imu_vec3_t finger_dir, palm_dir;
 
     // ADDED: worked out by imu_update() (see the ADDED section in imu.c)
-    imu_pose_t pose;             // smoothed: only changes after a new pose holds ~100 ms
-    bool still;                  // hand has barely rotated for ~250 ms.
+    imu_pose_t pose;             // smoothed: only changes after a new pose holds POSE_HOLD_MS (imu.c)
+    bool still;                  // hand has barely rotated for STILL_MS (imu.c).
                                  // Letter code: only accept a letter while this is true.
 } imu_data_t;
 
-// Find the sensor (up to `attempts` tries, 1 s apart) and enable every report
-// turned on in imu_config.h. Returns false if it never answered.
-// CHANGED (ASL glove): used to retry forever; now the glove can run flex-only.
-bool imu_init(const bno08x_config_t *cfg, int attempts);
+// Clear *d, try ONCE to find the sensor and enable every report turned on in
+// imu_config.h. Returns false if it did not answer (takes ~0.4 s: it resets
+// the chip). The caller decides whether to retry.
+bool imu_init(imu_data_t *d, const bno08x_config_t *cfg);
+
+// True while reports keep arriving. False once none has come for
+// IMU_TIMEOUT_MS (imu_config.h): the sensor stopped answering, and every value
+// in imu_data_t is stale.
+bool imu_alive(const imu_data_t *d);
 
 // Call often from the main loop. Reads every waiting report into *d,
 // re-enables reports if the sensor reset itself, and updates d->pose / d->still.
@@ -79,18 +87,5 @@ void imu_update(imu_data_t *d);
 // the first reading and after a sensor reset. Returns false (nothing changed)
 // if the fingers point nearly straight up or down.
 bool imu_zero_heading(imu_data_t *d);
-
-// Print one human-readable line per enabled report (for the serial monitor).
-void imu_print(const imu_data_t *d);
-
-// CSV streaming for tools/imu_logger.py: a header naming the enabled columns,
-// then one row per sample. The header is resent every second so the logger
-// can start listening at any time.
-void imu_csv_header(void);
-void imu_csv_row(const imu_data_t *d, uint32_t t_ms);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif
