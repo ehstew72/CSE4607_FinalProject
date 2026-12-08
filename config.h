@@ -20,12 +20,14 @@
 
 #define IMU_ADDRESS            0x4A
 #define IMU_RST_PIN            5   // physical pin 7
-#define IMU_INIT_ATTEMPTS      3   // then continue without the IMU
 
 // Buttons: momentary, between the GPIO and GND (internal pull-up).
 #define CAL_BUTTON_PIN         15   // physical pin 20 (GND on pin 18)
 #define MODE_BUTTON_PIN        14   // physical pin 19 (GND on pin 18)
 #define BUTTON_DEBOUNCE_TICKS  3   // 3 x 10 ms = 30 ms
+
+// Bluetooth mouse test (mouse mode serial keys i/j/k/l): counts per key press.
+#define MOUSE_TEST_STEP        30
 
 // OLED display (Adafruit SSD1306 128x64), optional: the glove runs without it.
 // The board's label says 0x3D; 0x3C is tried too (the ADDR jumper's other setting).
@@ -101,7 +103,7 @@ static const gesture_template_t GESTURE_TEMPLATES[] = {
 #define GESTURE_MARGIN_PERCENT 200
 // Same result for this many ticks in a row before it counts (30 x 10 ms = 0.3 s).
 #define GESTURE_STABLE_TICKS   30
-// Only confirm a new letter while the IMU says the hand is still (ignored without IMU).
+// Only confirm a new letter while the IMU says the hand is still.
 #define GESTURE_REQUIRE_STILL  true
 
 // Longest typed text kept for the serial "keyboard" line.

@@ -9,13 +9,14 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # Initialise pico_sdk from installed location
 # (note this can come from environment, CMake cache etc)
 
+# picotoolVersion 2.3.0 flashes SDK 2.3.1 builds fine; set it to 2.3.1 if that is the picotool you have.
 # == DO NOT EDIT THE FOLLOWING LINES for the Raspberry Pi Pico VS Code Extension to work ==
 if(WIN32)
     set(USERHOME $ENV{USERPROFILE})
 else()
     set(USERHOME $ENV{HOME})
 endif()
-set(sdkVersion 2.3.0)
+set(sdkVersion 2.3.1)
 set(toolchainVersion 15_2_Rel1)
 set(picotoolVersion 2.3.0)
 set(picoVscode ${USERHOME}/.pico-sdk/cmake/pico-vscode.cmake)
@@ -47,6 +48,7 @@ add_executable(ADC_Test
         glove_display.c
         imu.c
         bno08x.c
+        ble_hid.c
         )
 
 # CEVA SH-2 library (plain C, unmodified) used by bno08x.c
@@ -66,7 +68,7 @@ pico_enable_stdio_usb(ADC_Test 1)
 target_link_libraries(ADC_Test
         pico_stdlib)
 
-# Add the standard include files to the build
+# Add the standard include files to the build (also where BTstack finds btstack_config.h)
 target_include_directories(ADC_Test PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}
 )
@@ -74,9 +76,16 @@ target_include_directories(ADC_Test PRIVATE
 # Add any user requested libraries
 target_link_libraries(ADC_Test 
         hardware_i2c
-        pico_cyw43_arch_none
+        pico_cyw43_arch_none   # CYW43 radio without Wi-Fi networking (lwIP)
+        pico_btstack_cyw43     # Bluetooth through the CYW43
+        pico_btstack_ble       # Bluetooth LE
         sh2
         )
+
+# Builds glove_gatt.h (the BLE services) from glove_gatt.gatt
+pico_btstack_make_gatt_header(ADC_Test PRIVATE
+        ${CMAKE_CURRENT_LIST_DIR}/glove_gatt.gatt
+)
 
 pico_add_extra_outputs(ADC_Test)
 

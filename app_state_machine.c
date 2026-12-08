@@ -1,12 +1,14 @@
 // app_state_machine.c - Top-level glove behaviour (diagram in app_state_machine.h)
 #include "app_state_machine.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include "pico/stdlib.h"
 
 #define TICKS_PER_SECOND     (1000000 / TICK_PERIOD_US)
 #define MAX_CAPTURE_FAILURES 20     // ADC failures before a capture gives up
+#define PAUSE_REPEAT_TICKS   (5 * TICKS_PER_SECOND)   // repeat the "PAUSED" message every 5 s
 
 // LED patterns (on ms, off ms)
 #define LED_ASL_ON    500
@@ -17,6 +19,7 @@
 #define LED_COUNT_OFF 100    // fast blink: get into position
 #define LED_WAIT_ON   250
 #define LED_WAIT_OFF  250    // waiting for a key
+#define LED_PAUSED    25     // rapid flicker (on = off = 25 ms) until reset: IMU lost
 
 static const char *const DIR_NAMES[] = {   // imu_dir_t order (imu.h)
     "between", "up", "down", "away", "toward", "left", "right",
@@ -63,20 +66,17 @@ void app_setup(app_t *app, ads7830_t *adc, flex_sensors_t *flex, gesture_classif
     app->phase         = PHASE_WAIT_LETTER;
     app->stream_output = true;
     app->banner_until  = nil_time;
+    app->ble_state_shown = -1;
 }
 
-void app_begin(app_t *app, bool imu_present)
+void app_begin(app_t *app)
 {
-    app->imu_present = imu_present;
-
     gesture_set_thresholds(app->classifier, GESTURE_MAX_DISTANCE, GESTURE_MARGIN_PERCENT, GESTURE_STABLE_TICKS);
     for (uint8_t f = 0; f < NUM_FINGERS; f++)
         gesture_set_weight(app->classifier, f, GESTURE_FINGER_WEIGHT);
-    // Without an IMU the gravity features are constant, so never count them.
-    uint8_t gravity_weight = imu_present ? GESTURE_GRAVITY_WEIGHT : 0;
-    gesture_set_weight(app->classifier, FEAT_GRAV_X, gravity_weight);
-    gesture_set_weight(app->classifier, FEAT_GRAV_Y, gravity_weight);
-    gesture_set_weight(app->classifier, FEAT_GRAV_Z, gravity_weight);
+    gesture_set_weight(app->classifier, FEAT_GRAV_X, GESTURE_GRAVITY_WEIGHT);
+    gesture_set_weight(app->classifier, FEAT_GRAV_Y, GESTURE_GRAVITY_WEIGHT);
+    gesture_set_weight(app->classifier, FEAT_GRAV_Z, GESTURE_GRAVITY_WEIGHT);
 
     print_help();
     enter_state(app, STATE_ASL_KEYBOARD);
@@ -100,14 +100,14 @@ static void enter_state(app_t *app, app_state_t next)
     case STATE_ASL_KEYBOARD:
         gesture_reset(app->classifier);
         status_led_set_pattern(app->led, LED_ASL_ON, LED_ASL_OFF);
-        printf("# MODE: ASL KEYBOARD%s\n", app->imu_present ? "" : "  (no IMU: flex sensors only)");
+        printf("# MODE: ASL KEYBOARD\n");
         if (app->csv_output)
             print_csv_header();
         break;
 
     case STATE_MOUSE:
         status_led_set_pattern(app->led, LED_MOUSE_ON, LED_MOUSE_OFF);
-        printf("# MODE: MOUSE (placeholder - shows IMU + flex values only)\n");
+        printf("# MODE: MOUSE (placeholder - test the Bluetooth mouse with i/j/k/l = move, [ / ] = click)\n");
         break;
 
     case STATE_CALIBRATING:
@@ -148,13 +148,17 @@ static void abort_to_previous(app_t *app, const char *message, const char *banne
 static void build_features(const app_t *app, uint8_t out[NUM_FEATURES])
 {
     flex_get_filtered_all(app->flex, out);   // features 0-4
-    if (app->imu_present) {
-        out[FEAT_GRAV_X] = gravity_to_feature(app->imu->gravity.x);
-        out[FEAT_GRAV_Y] = gravity_to_feature(app->imu->gravity.y);
-        out[FEAT_GRAV_Z] = gravity_to_feature(app->imu->gravity.z);
-    } else {
-        out[FEAT_GRAV_X] = out[FEAT_GRAV_Y] = out[FEAT_GRAV_Z] = 128;   // "0 g"
-    }
+    out[FEAT_GRAV_X] = gravity_to_feature(app->imu->gravity.x);
+    out[FEAT_GRAV_Y] = gravity_to_feature(app->imu->gravity.y);
+    out[FEAT_GRAV_Z] = gravity_to_feature(app->imu->gravity.z);
+}
+
+// Result of a ble_hid_* call, for the serial monitor.
+static const char *ble_result(bool queued)
+{
+    if (queued)                                return "sent";
+    if (ble_hid_state() != BLE_HID_READY)      return "not sent - Bluetooth not connected";
+    return "not sent - queue full";
 }
 
 static void type_letter(app_t *app, char letter)
@@ -163,7 +167,10 @@ static void type_letter(app_t *app, char letter)
         app->typed_len = 0;
     app->typed[app->typed_len++] = letter;
     app->typed[app->typed_len]   = '\0';
-    printf("# KEY: %c    text: %s\n", letter, app->typed);
+
+    // Lowercase: an uppercase letter would make ble_hid_type() hold Shift.
+    bool sent = ble_hid_type((char)tolower((unsigned char)letter));
+    printf("# KEY: %c    text: %s    (BLE: %s)\n", letter, app->typed, ble_result(sent));
 }
 
 // Shared countdown: returns true when finished.
@@ -199,7 +206,7 @@ static void tick_asl(app_t *app, app_event_t ev, bool have_sample)
     uint8_t features[NUM_FEATURES];
     build_features(app, features);
 
-    bool allow_confirm = !(app->imu_present && GESTURE_REQUIRE_STILL) || app->imu->still;
+    bool allow_confirm = !GESTURE_REQUIRE_STILL || app->imu->still;
     if (gesture_update(app->classifier, features, allow_confirm) &&
         gesture_stable_letter(app->classifier) != GESTURE_NONE)
         type_letter(app, gesture_stable_letter(app->classifier));
@@ -309,8 +316,6 @@ static void finish_recording(app_t *app)
            app->record_letter);
     printf("#     { '%c', { %3u, %3u, %3u, %3u, %3u,  %3u, %3u, %3u } },\n",
            app->record_letter, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
-    if (!app->imu_present)
-        printf("#   (no IMU: gravity values are placeholders)\n");
 
     enter_state(app, app->return_state);
     status_led_flash(app->led, 1, 0, 1000);
@@ -370,6 +375,7 @@ static void print_help(void)
     printf("# Keys: m = mode, c = calibrate, r = record letter (ASL), t = templates,\n");
     printf("#       p = calibration, x = clear text, o = text/CSV, s = pause stream,\n");
     printf("#       z = zero IMU heading, h = this help\n");
+    printf("# Mouse mode only (Bluetooth mouse test): i/j/k/l = up/left/down/right, [ / ] = left/right click\n");
     printf("# ASL line: finger raw/norm/filt | best dist  runner-up dist -> accepted [stable] | IMU\n");
     printf("# ---------------------------------------------------------------\n");
 }
@@ -398,7 +404,7 @@ static void print_asl_line(const app_t *app)
         for (uint8_t f = 0; f < NUM_FINGERS; f++) printf(",%u", flex_get_normalized(flex, f));
         for (uint8_t f = 0; f < NUM_FINGERS; f++) printf(",%u", flex_get_filtered(flex, f));
         printf(",%u,%u,%u,%u", features[FEAT_GRAV_X], features[FEAT_GRAV_Y], features[FEAT_GRAV_Z],
-               (unsigned)(app->imu_present ? app->imu->still : 1));
+               (unsigned)app->imu->still);
         printf(",%u,%lu,%u,%u\n", (unsigned)m->best, (unsigned long)m->best_distance,
                (unsigned)m->accepted, (unsigned)gesture_stable_letter(app->classifier));
         return;
@@ -415,22 +421,13 @@ static void print_asl_line(const app_t *app)
            (unsigned long)(m->runner_up_distance == UINT32_MAX ? 0 : m->runner_up_distance),
            letter_or_dash(m->accepted), letter_or_dash(gesture_stable_letter(app->classifier)));
 
-    if (app->imu_present)
-        printf(" | g %3u %3u %3u %s\n", features[FEAT_GRAV_X], features[FEAT_GRAV_Y],
-               features[FEAT_GRAV_Z], app->imu->still ? "still" : "MOVING");
-    else
-        printf("\n");
+    printf(" | g %3u %3u %3u %s\n", features[FEAT_GRAV_X], features[FEAT_GRAV_Y],
+           features[FEAT_GRAV_Z], app->imu->still ? "still" : "MOVING");
 }
 
 static void print_mouse_line(const app_t *app)
 {
     const flex_sensors_t *flex = app->flex;
-    if (!app->imu_present) {
-        printf("MOUSE  (no IMU)  flex filt %3u %3u %3u %3u %3u\n",
-               flex_get_filtered(flex, THUMB), flex_get_filtered(flex, INDEX), flex_get_filtered(flex, MIDDLE),
-               flex_get_filtered(flex, RING), flex_get_filtered(flex, PINKY));
-        return;
-    }
     const float RAD2DEG = 57.29578f;
     const imu_data_t *imu = app->imu;
     printf("MOUSE  gyro %6.1f %6.1f %6.1f deg/s  palm %-7s fingers %-7s %s  flex filt %3u %3u %3u %3u %3u\n",
@@ -444,8 +441,47 @@ static void print_mouse_line(const app_t *app)
 // Tick: called every 10 ms
 // -----------------------------------------------------------------------------
 
+// Print the Bluetooth state whenever it changes.
+static void report_ble_state(app_t *app)
+{
+    static const char *const TEXT[] = {
+        [BLE_HID_ADVERTISING] = "advertising as \"ASL Glove\" - pair it in the computer's Bluetooth settings",
+        [BLE_HID_CONNECTING]  = "connected, pairing...",
+        [BLE_HID_READY]       = "ready - letters are typed on the computer",
+    };
+    ble_hid_state_t state = ble_hid_state();
+    if ((int)state == app->ble_state_shown)
+        return;
+    app->ble_state_shown = (int)state;
+    printf("# BLE: %s\n", TEXT[state]);
+}
+
+// IMU lost: nothing runs and nothing is sent until the glove is reset (no
+// reconnecting). The message repeats so it is seen whenever the monitor opens.
+static void tick_paused(app_t *app)
+{
+    if (!app->paused) {
+        app->paused      = true;
+        app->pause_ticks = 0;
+        status_led_set_pattern(app->led, LED_PAUSED, LED_PAUSED);
+    }
+    if (app->pause_ticks++ % PAUSE_REPEAT_TICKS == 0)
+        printf("# IMU stopped responding - glove PAUSED (no letters, no Bluetooth input). "
+               "Check the IMU wiring, then reset the glove.\n");
+    update_display(app);
+}
+
 void app_tick(app_t *app, app_event_t ev)
 {
+    report_ble_state(app);
+
+    // Once paused, stay paused until reset, even if the IMU comes back.
+    if (app->paused || !imu_alive(app->imu)) {
+        app->pending_event = EVENT_NONE;
+        tick_paused(app);
+        return;
+    }
+
     // A key pressed since the last tick counts like a button.
     if (ev == EVENT_NONE)
         ev = app->pending_event;
@@ -487,6 +523,30 @@ void app_tick(app_t *app, app_event_t ev)
 
 void app_handle_key(app_t *app, int key)
 {
+    // While paused only the help works.
+    if (app->paused && key != 'h' && key != '?')
+        return;
+
+    // Mouse mode: test the Bluetooth mouse from the serial monitor.
+    if (app->state == STATE_MOUSE) {
+        int dx = 0, dy = 0;
+        uint8_t click = 0;
+        switch (key) {
+        case 'i': dy = -MOUSE_TEST_STEP;           break;
+        case 'k': dy =  MOUSE_TEST_STEP;           break;
+        case 'j': dx = -MOUSE_TEST_STEP;           break;
+        case 'l': dx =  MOUSE_TEST_STEP;           break;
+        case '[': click = BLE_HID_BUTTON_LEFT;     break;
+        case ']': click = BLE_HID_BUTTON_RIGHT;    break;
+        default: break;
+        }
+        if (dx || dy || click) {
+            bool sent = click ? ble_hid_mouse_click(click) : ble_hid_mouse_move(dx, dy);
+            printf("# BLE mouse: %s\n", ble_result(sent));
+            return;
+        }
+    }
+
     // While recording waits for its letter, the next printable key is the letter.
     if (app->state == STATE_RECORDING && app->phase == PHASE_WAIT_LETTER) {
         if (key <= ' ' || key >= 127)        // ignore Enter / spaces from the serial monitor
@@ -537,8 +597,7 @@ void app_handle_key(app_t *app, int key)
         break;
 
     case 'z':
-        if (app->imu_present)
-            printf("# IMU heading %s\n", imu_zero_heading(app->imu) ? "zeroed" : "NOT zeroed (fingers vertical)");
+        printf("# IMU heading %s\n", imu_zero_heading(app->imu) ? "zeroed" : "NOT zeroed (fingers vertical)");
         break;
 
     case 'h':
@@ -567,7 +626,19 @@ static void update_display(app_t *app)
     display_model_t m;
     memset(&m, 0, sizeof(m));   // every byte set, so models compare cleanly
 
-    const char *imu_status = !app->imu_present ? "NO IMU" : (app->imu->still ? "IMU" : "MOVE");
+    // Top-right status: "BT" once Bluetooth is ready ("--" before), then IMU still / moving.
+    char imu_status[8];
+    snprintf(imu_status, sizeof(imu_status), "%s %s",
+             ble_hid_state() == BLE_HID_READY ? "BT" : "--", app->imu->still ? "IMU" : "MOVE");
+
+    // IMU lost: one fixed screen until reset.
+    if (app->paused) {
+        m.screen = SCREEN_BANNER;
+        snprintf(m.big, sizeof(m.big), "PAUSED");
+        snprintf(m.sub, sizeof(m.sub), "IMU lost - reset");
+        glove_display_update(app->display, &m);
+        return;
+    }
 
     // A result banner ("CAL DONE", "SAVED L", ...) covers the screen briefly.
     if (!is_nil_time(app->banner_until) && !time_reached(app->banner_until)) {
@@ -608,12 +679,8 @@ static void update_display(app_t *app)
         snprintf(m.title, sizeof(m.title), "MOUSE");
         snprintf(m.status, sizeof(m.status), "%s", imu_status);
         snprintf(m.big, sizeof(m.big), "MOUSE MODE");
-        if (app->imu_present) {
-            snprintf(m.sub,  sizeof(m.sub),  "palm:    %s", dir_name(app->imu->pose.palm));
-            snprintf(m.sub2, sizeof(m.sub2), "fingers: %s", dir_name(app->imu->pose.fingers));
-        } else {
-            snprintf(m.sub, sizeof(m.sub), "no IMU connected");
-        }
+        snprintf(m.sub,  sizeof(m.sub),  "palm:    %s", dir_name(app->imu->pose.palm));
+        snprintf(m.sub2, sizeof(m.sub2), "fingers: %s", dir_name(app->imu->pose.fingers));
         break;
 
     case STATE_CALIBRATING:

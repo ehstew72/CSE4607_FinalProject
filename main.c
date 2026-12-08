@@ -1,12 +1,14 @@
 // main.c - ASL glove firmware (Pico 2 W): start-up and main loop only
 //
 // Hardware: 5 flex sensors on an ADS7830 ADC + BNO085 IMU + SSD1306 OLED, sharing I2C0.
+// Output: letters as Bluetooth LE keyboard input ("ASL Glove"), plus USB serial.
 // Behaviour (modes, calibration, letter recognition) lives in app_state_machine.
 // Everything you are likely to tune is in config.h.
 //
 //   ads7830.*              ADC driver
 //   flex_sensors.*         flex calibration / normalise / filter
-//   bno08x.*, imu.*, sh2/  BNO085 IMU (from Alex's repo; see imu_config.h)
+//   bno08x.*, imu.*, sh2/  BNO085 IMU, required (from Alex's repo; see imu_config.h)
+//   ble_hid.*              Bluetooth LE keyboard + mouse (from Alex's repo)
 //   gesture_classifier.*   distance -> closest -> threshold -> stable
 //   app_state_machine.*    ASL keyboard / mouse / calibration states
 //   button.*, status_led.* debounced buttons, non-blocking LED patterns
@@ -26,6 +28,7 @@
 #include "flex_sensors.h"
 #include "gesture_classifier.h"
 #include "imu.h"
+#include "ble_hid.h"
 #include "button.h"
 #include "status_led.h"
 #include "ssd1306.h"
@@ -96,6 +99,10 @@ int main(void)
     cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, 1);   // LED on = starting
     cyw43_arch_gpio_put(CYW43_WL_GPIO_SMPS_PIN, 1);  // low-ripple mode for the 3.3 V regulator
 
+    // Bluetooth runs by itself in the background from here on, so the glove
+    // can be paired even while start-up below waits for a sensor.
+    ble_hid_init();
+
     sleep_ms(2000);   // let the USB serial port connect (start-up only)
 
     // Fill in every module's struct (no hardware access yet).
@@ -134,7 +141,7 @@ int main(void)
     }
     printf("# ADS7830 ready\n");
 
-    // IMU (optional): if it does not answer, the glove runs on flex sensors only.
+    // IMU (required): wait for it like the ADC. Nothing else runs until it answers.
     const bno08x_config_t imu_config = {
         .i2c     = I2C_PORT,
         .sda_pin = I2C_SDA_PIN,
@@ -143,21 +150,27 @@ int main(void)
         .baud    = I2C_BAUD,
         .addr    = IMU_ADDRESS,
     };
-    bool imu_present = imu_init(&imu_config, IMU_INIT_ATTEMPTS);
-    if (!imu_present)
-        printf("# WARNING: no IMU - continuing with flex sensors only\n");
+    while (!imu_init(&imu, &imu_config)) {
+        glove_display_show_boot(&display, "IMU NOT FOUND", "glove paused", "retrying...");
+        printf("# IMU not responding at 0x%02X - glove paused. Check wiring/power/RST (GP%u). Retrying...\n",
+               IMU_ADDRESS, IMU_RST_PIN);
+        sleep_ms(1000);
+    }
 
-    glove_display_show_boot(&display, "ADC OK", imu_present ? "IMU OK" : "NO IMU (flex only)", "");
-    sleep_ms(1000);   // leave the start-up result on screen for a moment
+    glove_display_show_boot(&display, "ADC OK", "IMU OK", "");
+    // Leave the start-up result on screen for a moment, but keep reading the
+    // IMU meanwhile: a gap longer than IMU_TIMEOUT_MS would count as IMU lost.
+    absolute_time_t boot_screen_until = make_timeout_time_ms(1000);
+    while (!time_reached(boot_screen_until))
+        imu_update(&imu);
 
-    app_begin(&app, imu_present);
+    app_begin(&app);
 
     absolute_time_t next_tick = make_timeout_time_us(TICK_PERIOD_US);
 
     while (true) {
         // Drain IMU reports as they arrive (it sends ~300 per second).
-        if (imu_present)
-            imu_update(&imu);
+        imu_update(&imu);
 
         // 100 Hz: buttons + sensors + state machine.
         if (period_elapsed(&next_tick, TICK_PERIOD_US)) {

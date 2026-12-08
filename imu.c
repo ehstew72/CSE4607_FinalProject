@@ -2,13 +2,13 @@
 // imu.c - implementation of the high-level IMU interface (see imu.h).
 //
 // PURPOSE
-//   - imu_init():   find the BNO08x on I2C and enable the reports chosen in
-//                   imu_config.h (k_reports[] table below).
+//   - imu_init():   one try to find the BNO08x on I2C and enable the reports
+//                   chosen in imu_config.h (k_reports[] table below).
 //   - imu_update(): drain every waiting report and copy it into imu_data_t
 //                   (handle_report() below). Re-enables reports after a sensor
 //                   reset, because a reset clears them.
-//   - imu_print() / imu_csv_*(): output for the serial monitor or for
-//                   tools/imu_logger.py.
+//   - imu_alive():  false once no report has arrived for IMU_TIMEOUT_MS, so the
+//                   app can pause instead of using stale values.
 //
 //   - hand pose (palm/finger direction) from the quaternion, then the ADDED
 //     section: pose smoothing + stillness check from the gyro.
@@ -44,18 +44,22 @@ static void enable_reports(void) {
     }
 }
 
-bool imu_init(const bno08x_config_t *cfg, int attempts) {
-    for (int n = 0; n < attempts; n++) {
-        if (bno08x_init(cfg)) {
-            printf("# BNO08x ready at 0x%02X\n", cfg->addr);
-            enable_reports();
-            return true;
-        }
-        printf("# BNO08x not answering at 0x%02X (try %d/%d). Check wiring.\n",
-               cfg->addr, n + 1, attempts);
-        sleep_ms(1000);
-    }
-    return false;
+static uint32_t now_ms(void) {
+    return to_ms_since_boot(get_absolute_time());
+}
+
+bool imu_init(imu_data_t *d, const bno08x_config_t *cfg) {
+    *d = (imu_data_t){0};
+    if (!bno08x_init(cfg))
+        return false;
+    printf("# BNO08x ready at 0x%02X\n", cfg->addr);
+    enable_reports();
+    d->last_report_ms = now_ms();   // counts as a reading: gives the first one time to arrive
+    return true;
+}
+
+bool imu_alive(const imu_data_t *d) {
+    return now_ms() - d->last_report_ms < IMU_TIMEOUT_MS;
 }
 
 static inline void set_vec3(imu_vec3_t *dst, float x, float y, float z) {
@@ -97,8 +101,10 @@ void imu_update(imu_data_t *d) {
 
     // Drain every reading that's waiting.
     sh2_SensorValue_t v;
-    while (bno08x_poll(&v))
+    while (bno08x_poll(&v)) {
         handle_report(d, &v);
+        d->last_report_ms = now_ms();
+    }
 
     update_pose_and_stillness(d);   // ADDED
 }
@@ -125,10 +131,6 @@ static const float k_palm_axis[3]   = { 0, 0, -1 };  // -Z comes out of the palm
                                                      //  faces out of the back of the hand)
 
 #define POSE_MIN_COS 0.8f   // within ~37 deg of a direction, else "between"; raise for stricter
-
-static const char *const k_dir_names[] = {
-    "between", "up", "down", "away", "toward", "left", "right",   // imu_dir_t order
-};
 
 // Sensor-frame direction -> room-frame direction (Z up), using the quaternion.
 static void to_room(const imu_quat_t *q, const float v[3], float out[3]) {
@@ -201,7 +203,7 @@ static void update_pose_and_stillness(imu_data_t *d) {
     static imu_pose_t candidate;        // pose waiting to be accepted
     static uint32_t candidate_since;    // when it first appeared (ms)
     static uint32_t last_moving;        // last time the hand was rotating (ms)
-    uint32_t now = to_ms_since_boot(get_absolute_time());
+    uint32_t now = now_ms();
 
     imu_pose_t p = raw_pose(d);
     if (p.palm != candidate.palm || p.fingers != candidate.fingers) {
@@ -220,62 +222,3 @@ static void update_pose_and_stillness(imu_data_t *d) {
     }
 }
 // ========================= end of ADDED section ===========================
-
-// ---------------------------------------------------------------------------
-// Output. The IMU_*_HZ values are compile-time constants, so the compiler
-// drops the lines for reports that are OFF.
-// ---------------------------------------------------------------------------
-
-void imu_print(const imu_data_t *d) {
-    if (IMU_GAME_ROTATION_VECTOR_HZ) {
-        printf("Quat  r %6.3f  i %6.3f  j %6.3f  k %6.3f  (accuracy %u/3)\n",
-               d->quat.r, d->quat.i, d->quat.j, d->quat.k, d->accuracy);
-        printf("Fingers away %5.2f  left %5.2f  up %5.2f\n",
-               d->finger_dir.x, d->finger_dir.y, d->finger_dir.z);
-        printf("Palm    away %5.2f  left %5.2f  up %5.2f\n",
-               d->palm_dir.x, d->palm_dir.y, d->palm_dir.z);
-        printf("Pose   palm %s, fingers %s  [%s]%s\n",
-               k_dir_names[d->pose.palm], k_dir_names[d->pose.fingers],
-               d->still ? "STILL" : "moving",
-               d->heading_set ? "" : "  (heading not zeroed: point fingers away, press z)");
-    }
-    if (IMU_GRAVITY_HZ)
-        printf("Gravity %6.2f %6.2f %6.2f m/s^2\n", d->gravity.x, d->gravity.y, d->gravity.z);
-    if (IMU_GYROSCOPE_CALIBRATED_HZ)
-        printf("Gyro   %6.1f %6.1f %6.1f deg/s\n",
-               d->gyro.x * RAD2DEG, d->gyro.y * RAD2DEG, d->gyro.z * RAD2DEG);
-}
-
-// CSV for tools/imu_logger.py: "H,..." names the columns, "D,..." is one sample.
-// Anything else on the serial port is shown by the logger as a log message.
-// Columns sharing a prefix and ending in _x/_y/_z, _r/_i/_j/_k or
-// _palm/_fingers are drawn on the same plot. finger_x/y/z and palm_x/y/z are
-// the room directions (x = away, y = left, z = up).
-void imu_csv_header(void) {
-    printf("H,t_ms");
-    if (IMU_GAME_ROTATION_VECTOR_HZ)
-        printf(",quat_r,quat_i,quat_j,quat_k,accuracy"
-               ",finger_x,finger_y,finger_z,palm_x,palm_y,palm_z"
-               ",pose_palm,pose_fingers,still");
-    if (IMU_GRAVITY_HZ)              printf(",grav_x,grav_y,grav_z");
-    if (IMU_GYROSCOPE_CALIBRATED_HZ) printf(",gyro_x,gyro_y,gyro_z");
-    printf("\n");
-}
-
-static void csv_vec3(imu_vec3_t v, float scale) {
-    printf(",%.4f,%.4f,%.4f", v.x * scale, v.y * scale, v.z * scale);
-}
-
-void imu_csv_row(const imu_data_t *d, uint32_t t_ms) {
-    printf("D,%lu", (unsigned long)t_ms);
-    if (IMU_GAME_ROTATION_VECTOR_HZ) {
-        printf(",%.4f,%.4f,%.4f,%.4f,%u", d->quat.r, d->quat.i, d->quat.j, d->quat.k, d->accuracy);
-        csv_vec3(d->finger_dir, 1.0f);
-        csv_vec3(d->palm_dir, 1.0f);
-        // pose as numbers (imu_dir_t order in imu.h), still as 0/1
-        printf(",%d,%d,%d", (int)d->pose.palm, (int)d->pose.fingers, (int)d->still);
-    }
-    if (IMU_GRAVITY_HZ)              csv_vec3(d->gravity, 1.0f);
-    if (IMU_GYROSCOPE_CALIBRATED_HZ) csv_vec3(d->gyro, RAD2DEG);   // deg/s
-    printf("\n");
-}

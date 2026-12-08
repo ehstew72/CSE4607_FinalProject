@@ -2,7 +2,7 @@
 //
 //            MODE btn / 'm'                 MODE btn / 'm'
 //   ┌──────────────┐ ───────────► ┌──────────────┐
-//   │ ASL_KEYBOARD │              │    MOUSE     │  (placeholder: prints IMU + flex)
+//   │ ASL_KEYBOARD │              │    MOUSE     │  (placeholder: serial keys drive the BLE mouse)
 //   └──────────────┘ ◄─────────── └──────────────┘
 //      │   ▲   │ 'r'                  │   ▲
 //      │   │   ▼                      │   │
@@ -19,6 +19,11 @@
 // Nothing here ever sleeps: app_tick() is called every 10 ms and each state
 // does one small step, so the IMU, LED, OLED and serial keep running during
 // calibration.
+//
+// Letters typed in ASL mode go to the computer over Bluetooth (ble_hid.h).
+//
+// The IMU is required: if it stops sending (imu_alive() false), the app is
+// PAUSED - no state runs, nothing is sent - until the glove is reset.
 #ifndef APP_STATE_MACHINE_H
 #define APP_STATE_MACHINE_H
 
@@ -31,6 +36,7 @@
 #include "status_led.h"
 #include "glove_display.h"
 #include "imu.h"
+#include "ble_hid.h"
 #include "config.h"
 
 typedef enum {
@@ -65,7 +71,6 @@ typedef struct {
     status_led_t         *led;
     glove_display_t      *display;
     imu_data_t           *imu;
-    bool                  imu_present;
 
     app_state_t state;
     app_state_t return_state;     // where CALIBRATING / RECORDING go back to
@@ -81,7 +86,12 @@ typedef struct {
     uint8_t     bent[NUM_FINGERS];
     char        record_letter;
 
+    // IMU lost: everything stops until reset (see app_tick)
+    bool     paused;
+    uint32_t pause_ticks;
+
     // Output
+    int      ble_state_shown;     // last ble_hid_state() printed, -1 = none yet
     bool     csv_output;
     bool     stream_output;
     uint16_t print_ticks;
@@ -98,8 +108,8 @@ typedef struct {
 void app_setup(app_t *app, ads7830_t *adc, flex_sensors_t *flex, gesture_classifier_t *classifier,
                status_led_t *led, glove_display_t *display, imu_data_t *imu);
 
-// Call once after the sensors are initialised.
-void app_begin(app_t *app, bool imu_present);
+// Call once after the sensors (flex + IMU) are initialised.
+void app_begin(app_t *app);
 
 // Call every TICK_PERIOD_US with any button event from this tick.
 void app_tick(app_t *app, app_event_t ev);
