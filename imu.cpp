@@ -118,7 +118,10 @@ void imu_update(imu_data_t *d) {
 // How the IMU sits on the hand. Check: hand flat, palm down, fingers pointing
 // away from you, press 'z' -> should read "palm down, fingers away".
 // If palm/fingers come out swapped or flipped, change these two.
-static const float k_finger_axis[3] = { 1, 0, 0 };   // +X runs out along the fingers
+// CHANGED (ASL glove): on our glove the IMU's +X points back toward the wrist
+// (fingers-up read as "down", palm left/right and toward/away were swapped),
+// so the finger axis is -X. Alex's original was { 1, 0, 0 }.
+static const float k_finger_axis[3] = { -1, 0, 0 };  // -X runs out along the fingers
 static const float k_palm_axis[3]   = { 0, 0, -1 };  // -Z comes out of the palm (chip side
                                                      //  faces out of the back of the hand)
 
