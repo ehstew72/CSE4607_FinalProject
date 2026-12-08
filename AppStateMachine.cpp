@@ -2,6 +2,7 @@
 #include "AppStateMachine.h"
 
 #include <stdio.h>
+#include <string.h>
 #include "pico/stdlib.h"
 
 static constexpr uint16_t TICKS_PER_SECOND     = 1000000 / TICK_PERIOD_US;
@@ -36,14 +37,14 @@ static uint8_t gravityToFeature(float ms2)
 // -----------------------------------------------------------------------------
 
 AppStateMachine::AppStateMachine(ADS7830 &adc, FlexSensors &flex, GestureClassifier &classifier,
-                                 StatusLed &led, imu_data_t &imu)
-    : adc_(adc), flex_(flex), classifier_(classifier), led_(led), imu_(imu),
+                                 StatusLed &led, GloveDisplay &display, imu_data_t &imu)
+    : adc_(adc), flex_(flex), classifier_(classifier), led_(led), display_(display), imu_(imu),
       imuPresent_(false),
       state_(State::ASL_KEYBOARD), returnState_(State::ASL_KEYBOARD), pendingEvent_(Event::NONE),
       phase_(Phase::WAIT_LETTER), phaseTicks_(0), captured_(0), captureFailures_(0),
       sum_{}, straight_{}, bent_{}, recordLetter_(0),
       csvOutput_(false), streamOutput_(true), printTicks_(0), failedUpdates_(0),
-      typed_{}, typedLen_(0)
+      typed_{}, typedLen_(0), bannerBig_{}, bannerSub_{}, bannerUntil_(nil_time)
 {
 }
 
@@ -108,11 +109,19 @@ void AppStateMachine::enterState(State next)
     }
 }
 
-void AppStateMachine::abortToPrevious(const char *message)
+void AppStateMachine::abortToPrevious(const char *message, const char *banner)
 {
     printf("# %s\n", message);
     enterState(returnState_);
     led_.flash(25, 25, 1000);               // 1 s rapid flicker = error / cancelled
+    showBanner(banner, "previous values kept");
+}
+
+void AppStateMachine::showBanner(const char *big, const char *sub)
+{
+    snprintf(bannerBig_, sizeof(bannerBig_), "%s", big);
+    snprintf(bannerSub_, sizeof(bannerSub_), "%s", sub);
+    bannerUntil_ = make_timeout_time_ms(DISPLAY_BANNER_MS);
 }
 
 // -----------------------------------------------------------------------------
@@ -152,6 +161,8 @@ void AppStateMachine::tick(Event ev)
             else if (state_ == State::MOUSE)   printMouseLine();
         }
     }
+
+    updateDisplay();
 }
 
 // ---- ASL keyboard -----------------------------------------------------------
@@ -216,7 +227,7 @@ void AppStateMachine::startCapture(Phase capturePhase)
 void AppStateMachine::tickCalibration(Event ev, bool haveSample)
 {
     if (ev == Event::CAL_BUTTON) {
-        abortToPrevious("Calibration cancelled - previous calibration kept.");
+        abortToPrevious("Calibration cancelled - previous calibration kept.", "CANCELLED");
         return;
     }
     // MODE button is ignored while calibrating.
@@ -236,7 +247,7 @@ void AppStateMachine::tickCalibration(Event ev, bool haveSample)
     case Phase::CAPTURE_BENT:
         if (!haveSample) {
             if (++captureFailures_ > MAX_CAPTURE_FAILURES)
-                abortToPrevious("ERROR: ADC read failed during calibration. Previous calibration kept.");
+                abortToPrevious("ERROR: ADC read failed during calibration. Previous calibration kept.", "ADC ERROR");
             return;
         }
         for (uint8_t f = 0; f < NUM_FINGERS; f++)
@@ -277,7 +288,7 @@ void AppStateMachine::finishCalibration()
     }
 
     if (!allValid) {
-        abortToPrevious("ERROR: a finger barely moved. Previous calibration kept.");
+        abortToPrevious("ERROR: a finger barely moved. Previous calibration kept.", "CAL FAILED");
         return;
     }
 
@@ -289,20 +300,21 @@ void AppStateMachine::finishCalibration()
 
     enterState(returnState_);
     led_.flash(1, 0, 1000);                 // solid 1 s = done
+    showBanner("CAL DONE", "relax your hand");
 }
 
 // ---- Template recording -------------------------------------------------------
 void AppStateMachine::tickRecording(Event ev, bool haveSample)
 {
     if (ev == Event::CAL_BUTTON) {
-        abortToPrevious("Recording cancelled - nothing recorded.");
+        abortToPrevious("Recording cancelled - nothing recorded.", "CANCELLED");
         return;
     }
 
     switch (phase_) {
     case Phase::WAIT_LETTER:                // the letter arrives through handleKey()
         if (++phaseTicks_ >= RECORD_WAIT_TICKS)
-            abortToPrevious("Timed out - nothing recorded.");
+            abortToPrevious("Timed out - nothing recorded.", "TIMED OUT");
         break;
 
     case Phase::COUNTDOWN_POSE:
@@ -313,7 +325,7 @@ void AppStateMachine::tickRecording(Event ev, bool haveSample)
     case Phase::CAPTURE_POSE: {
         if (!haveSample) {
             if (++captureFailures_ > MAX_CAPTURE_FAILURES)
-                abortToPrevious("ERROR: ADC read failed - nothing recorded.");
+                abortToPrevious("ERROR: ADC read failed - nothing recorded.", "ADC ERROR");
             return;
         }
         // Record exactly what the classifier sees: filtered fingers + gravity.
@@ -338,7 +350,7 @@ void AppStateMachine::finishRecording()
         v[f] = (uint8_t)((sum_[f] + captured_ / 2) / captured_);
 
     if (!classifier_.setTemplate(recordLetter_, v)) {
-        abortToPrevious("ERROR: template table full - nothing recorded.");
+        abortToPrevious("ERROR: template table full - nothing recorded.", "TABLE FULL");
         return;
     }
 
@@ -351,6 +363,9 @@ void AppStateMachine::finishRecording()
 
     enterState(returnState_);
     led_.flash(1, 0, 1000);
+    char big[11];
+    snprintf(big, sizeof(big), "SAVED %c", recordLetter_);
+    showBanner(big, "until reset - paste");
 }
 
 // -----------------------------------------------------------------------------
@@ -365,7 +380,7 @@ void AppStateMachine::handleKey(int key)
             return;
         char letter = (key >= 'a' && key <= 'z') ? (char)(key - 'a' + 'A') : (char)key;
         if (letter < 'A' || letter > 'Z') {
-            abortToPrevious("Not a letter - nothing recorded.");
+            abortToPrevious("Not a letter - nothing recorded.", "NOT LETTER");
             return;
         }
         recordLetter_ = letter;
@@ -512,4 +527,128 @@ void AppStateMachine::printMouseLine() const
            dirName(imu_.pose.palm), dirName(imu_.pose.fingers), imu_.still ? "still " : "MOVING",
            flex_.getFiltered(THUMB), flex_.getFiltered(INDEX), flex_.getFiltered(MIDDLE),
            flex_.getFiltered(RING), flex_.getFiltered(PINKY));
+}
+
+// -----------------------------------------------------------------------------
+// Display: describe what should be on screen; GloveDisplay draws it
+// -----------------------------------------------------------------------------
+
+uint8_t AppStateMachine::secondsLeft() const
+{
+    if (phaseTicks_ >= COUNTDOWN_TICKS)
+        return 0;
+    return (uint8_t)((COUNTDOWN_TICKS - phaseTicks_ + TICKS_PER_SECOND - 1) / TICKS_PER_SECOND);
+}
+
+void AppStateMachine::updateDisplay()
+{
+    DisplayModel m;
+    memset(&m, 0, sizeof(m));   // every byte set, so models compare cleanly
+
+    const char *imuStatus = !imuPresent_ ? "NO IMU" : (imu_.still ? "IMU" : "MOVE");
+
+    // A result banner ("CAL DONE", "SAVED L", ...) covers the screen briefly.
+    if (!is_nil_time(bannerUntil_) && !time_reached(bannerUntil_)) {
+        m.screen = DisplayModel::BANNER;
+        snprintf(m.big, sizeof(m.big), "%s", bannerBig_);
+        snprintf(m.sub, sizeof(m.sub), "%s", bannerSub_);
+        display_.update(m);
+        return;
+    }
+
+    switch (state_) {
+    case State::ASL_KEYBOARD: {
+        m.screen = DisplayModel::ASL;
+        snprintf(m.title, sizeof(m.title), "ASL KEYBOARD");
+        snprintf(m.status, sizeof(m.status), "%s", imuStatus);
+
+        const GestureClassifier::Match &match = classifier_.lastMatch();
+        m.letter = match.accepted;
+        if (match.accepted == GestureClassifier::NO_GESTURE)
+            m.letterState = 0;
+        else
+            m.letterState = (classifier_.stableLetter() == match.accepted) ? 2 : 1;
+
+        // Match bar, in 10% steps so small jitter does not redraw the screen.
+        uint32_t pct = 0;
+        if (match.best != GestureClassifier::NO_GESTURE && match.bestDistance < GESTURE_MAX_DISTANCE)
+            pct = 100 - (uint32_t)((uint64_t)match.bestDistance * 100 / GESTURE_MAX_DISTANCE);
+        m.matchPercent = (uint8_t)(pct / 10 * 10);
+
+        // Last 20 typed characters + a cursor.
+        const char *tail = typed_ + (typedLen_ > 20 ? typedLen_ - 20 : 0);
+        snprintf(m.typed, sizeof(m.typed), "%.20s_", tail);
+        break;
+    }
+
+    case State::MOUSE:
+        m.screen = DisplayModel::MOUSE;
+        snprintf(m.title, sizeof(m.title), "MOUSE");
+        snprintf(m.status, sizeof(m.status), "%s", imuStatus);
+        snprintf(m.big, sizeof(m.big), "MOUSE MODE");
+        if (imuPresent_) {
+            snprintf(m.sub,  sizeof(m.sub),  "palm:    %s", dirName(imu_.pose.palm));
+            snprintf(m.sub2, sizeof(m.sub2), "fingers: %s", dirName(imu_.pose.fingers));
+        } else {
+            snprintf(m.sub, sizeof(m.sub), "no IMU connected");
+        }
+        break;
+
+    case State::CALIBRATING:
+        m.screen = DisplayModel::CALIBRATING;
+        snprintf(m.title, sizeof(m.title), "CALIBRATE");
+        snprintf(m.hint, sizeof(m.hint), "CAL btn = cancel");
+        switch (phase_) {
+        case Phase::COUNTDOWN_STRAIGHT:
+            snprintf(m.status, sizeof(m.status), "1/2");
+            snprintf(m.big, sizeof(m.big), "EXTEND");
+            snprintf(m.sub, sizeof(m.sub), "all fingers straight");
+            m.countdown = secondsLeft();
+            break;
+        case Phase::CAPTURE_STRAIGHT:
+            snprintf(m.status, sizeof(m.status), "1/2");
+            snprintf(m.big, sizeof(m.big), "HOLD");
+            snprintf(m.sub, sizeof(m.sub), "capturing straight");
+            break;
+        case Phase::COUNTDOWN_BENT:
+            snprintf(m.status, sizeof(m.status), "2/2");
+            snprintf(m.big, sizeof(m.big), "MAKE FIST");
+            snprintf(m.sub, sizeof(m.sub), "bend all fingers");
+            m.countdown = secondsLeft();
+            break;
+        case Phase::CAPTURE_BENT:
+            snprintf(m.status, sizeof(m.status), "2/2");
+            snprintf(m.big, sizeof(m.big), "HOLD");
+            snprintf(m.sub, sizeof(m.sub), "capturing fist");
+            break;
+        default:
+            break;
+        }
+        break;
+
+    case State::RECORDING:
+        m.screen = DisplayModel::RECORDING;
+        snprintf(m.title, sizeof(m.title), "RECORD LETTER");
+        snprintf(m.hint, sizeof(m.hint), "CAL btn = cancel");
+        switch (phase_) {
+        case Phase::WAIT_LETTER:
+            snprintf(m.big, sizeof(m.big), "TYPE KEY");
+            snprintf(m.sub, sizeof(m.sub), "letter on keyboard");
+            break;
+        case Phase::COUNTDOWN_POSE:
+            snprintf(m.big, sizeof(m.big), "FORM %c", recordLetter_);
+            snprintf(m.sub, sizeof(m.sub), "get into position");
+            m.countdown = secondsLeft();
+            break;
+        case Phase::CAPTURE_POSE:
+            snprintf(m.big, sizeof(m.big), "HOLD %c", recordLetter_);
+            snprintf(m.sub, sizeof(m.sub), "capturing");
+            break;
+        default:
+            break;
+        }
+        break;
+    }
+
+    display_.update(m);
 }

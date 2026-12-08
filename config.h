@@ -25,6 +25,17 @@ inline constexpr uint8_t  CAL_BUTTON_PIN  = 15;     // physical pin 20 (GND on p
 inline constexpr uint8_t  MODE_BUTTON_PIN = 14;     // physical pin 19 (GND on pin 18)
 inline constexpr uint8_t  BUTTON_DEBOUNCE_TICKS = 3; // 3 x 10 ms = 30 ms
 
+// OLED display (Adafruit SSD1306 128x64), optional: the glove runs without it.
+// The board's label says 0x3D; 0x3C is tried too (the ADDR jumper's other setting).
+inline constexpr uint8_t  DISPLAY_ADDRESS     = 0x3D;
+inline constexpr uint8_t  DISPLAY_ALT_ADDRESS = 0x3C;
+inline constexpr uint8_t  DISPLAY_WIDTH       = 128;
+inline constexpr uint8_t  DISPLAY_HEIGHT      = 64;   // screen layouts are designed for 64
+inline constexpr bool     DISPLAY_ROTATE_180  = false; // flip if it reads upside down on the wrist
+inline constexpr uint32_t DISPLAY_FRAME_MS    = 100;  // at most 10 redraws per second
+inline constexpr uint32_t DISPLAY_SLEEP_MS    = 60000; // panel off after 60 s idle (0 = never)
+inline constexpr uint32_t DISPLAY_BANNER_MS   = 1500; // "CAL DONE" etc. stay up this long
+
 // ADC input used by each finger, in Finger order (THUMB, INDEX, MIDDLE, RING, PINKY).
 // Wiring (right hand): A0 = pinky, A1 = ring, A2 = middle, A3 = index, A4 = thumb.
 //                                                       THUMB INDEX MIDDLE RING PINKY

@@ -25,6 +25,7 @@
 #include "FlexSensors.h"
 #include "GestureClassifier.h"
 #include "StatusLed.h"
+#include "GloveDisplay.h"
 #include "imu.h"
 #include "config.h"
 
@@ -34,7 +35,7 @@ public:
     enum class Event : uint8_t { NONE, MODE_BUTTON, CAL_BUTTON };
 
     AppStateMachine(ADS7830 &adc, FlexSensors &flex, GestureClassifier &classifier,
-                    StatusLed &led, imu_data_t &imu);
+                    StatusLed &led, GloveDisplay &display, imu_data_t &imu);
 
     // Call once after the sensors are initialised.
     void begin(bool imuPresent);
@@ -70,7 +71,10 @@ private:
     void startCapture(Phase capturePhase);
     void finishCalibration();
     void finishRecording();
-    void abortToPrevious(const char *message);
+    void abortToPrevious(const char *message, const char *banner);
+    void showBanner(const char *big, const char *sub);
+    void updateDisplay();
+    uint8_t secondsLeft() const;
 
     void buildFeatures(uint8_t out[NUM_FEATURES]) const;
     void typeLetter(char letter);
@@ -84,6 +88,7 @@ private:
     FlexSensors       &flex_;
     GestureClassifier &classifier_;
     StatusLed         &led_;
+    GloveDisplay      &display_;
     imu_data_t        &imu_;
     bool               imuPresent_;
 
@@ -108,4 +113,9 @@ private:
     uint32_t failedUpdates_;
     char     typed_[TYPED_TEXT_MAX + 1];
     uint16_t typedLen_;
+
+    // Display banner ("CAL DONE", "SAVED L", ...) shown until bannerUntil_
+    char            bannerBig_[11];
+    char            bannerSub_[22];
+    absolute_time_t bannerUntil_;
 };

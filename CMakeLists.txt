@@ -43,6 +43,8 @@ add_executable(ADC_Test
         ADS7830.cpp
         Button.cpp
         StatusLed.cpp
+        Ssd1306.cpp
+        GloveDisplay.cpp
         imu.cpp
         bno08x.cpp
         )
