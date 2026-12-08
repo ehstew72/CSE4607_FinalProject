@@ -21,6 +21,8 @@ The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL k
 
 The IMU is optional at start-up: if it does not answer after 3 tries, the glove runs on the flex sensors alone. The OLED is optional in the same way. Every value you are likely to tune is in `config.h`.
 
+The formulas used at each step (normalization, filter, distance, thresholds) are explained with worked examples in [MATH.md](MATH.md).
+
 ## The big picture
 
 The code is stacked in layers, and each layer only calls the one below it.

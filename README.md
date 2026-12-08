@@ -31,6 +31,7 @@ Type `h` for all serial keys.
 ## Documentation
 
 - [docs/CODE_STRUCTURE.md](docs/CODE_STRUCTURE.md) — how the code is organized, the state machine, keys, OLED screens, tuning and wiring.
+- [docs/MATH.md](docs/MATH.md) — the formulas: normalization, low-pass filter, squared Euclidean distance, thresholds.
 - `config.h` — every pin, threshold, calibration value and letter template.
 
 ## Credits
