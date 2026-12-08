@@ -1,11 +1,11 @@
 // =============================================================================
-// bno08x.h - minimal BNO08x (BNO080/085/086) driver for the Pico SDK.
+// bno08x.h - minimal BNO08x (BNO080/085/086) driver for the Pico SDK (C++; was C).
 //
 // PURPOSE
 //   Connects CEVA's SH-2 library (sh2/, unmodified) to the Pico's I2C and
-//   RST pin. Only does what imu.c needs: find the sensor, turn reports on,
+//   RST pin. Only does what imu.cpp needs: find the sensor, turn reports on,
 //   hand back decoded readings, and say when the sensor has reset.
-//   What the readings MEAN is handled in imu.c.
+//   What the readings MEAN is handled in imu.cpp.
 // =============================================================================
 #ifndef BNO08X_H
 #define BNO08X_H
@@ -16,9 +16,6 @@
 #include "sh2.h"
 #include "sh2_SensorValue.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 typedef struct {
     i2c_inst_t *i2c;   // i2c0 or i2c1 (must match the SDA/SCL pins)
@@ -47,8 +44,5 @@ bool bno08x_poll(sh2_SensorValue_t *out);
 // every report off, so the caller must enable them again.
 bool bno08x_was_reset(void);
 
-#ifdef __cplusplus
-}
-#endif
 
 #endif

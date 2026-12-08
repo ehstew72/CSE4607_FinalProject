@@ -1,5 +1,6 @@
 // =============================================================================
-// imu.c - implementation of the high-level IMU interface (see imu.h).
+// imu.cpp - implementation of the high-level IMU interface (see imu.h).
+// CHANGED (ASL glove): converted from C (Alex's imu.c) to C++.
 //
 // PURPOSE
 //   - imu_init():   find the BNO08x on I2C and enable the reports chosen in
@@ -68,7 +69,7 @@ static void handle_report(imu_data_t *d, const sh2_SensorValue_t *v) {
 
     case SH2_GAME_ROTATION_VECTOR: {
         const sh2_RotationVector_t *q = &v->un.gameRotationVector;
-        d->quat = (imu_quat_t){ q->real, q->i, q->j, q->k };
+        d->quat = imu_quat_t{ q->real, q->i, q->j, q->k };
         d->accuracy = v->status;   // already just the 2 accuracy bits (0..3)
         if (!d->heading_set) imu_zero_heading(d);   // first reading sets "away"
         break;
@@ -150,7 +151,7 @@ static imu_vec3_t room_vec(const imu_data_t *d, const float axis[3]) {
     float w[3];
     to_room(&d->quat, axis, w);
     float c = cosf(d->heading0), s = sinf(d->heading0);
-    return (imu_vec3_t){ c * w[0] + s * w[1], -s * w[0] + c * w[1], w[2] };
+    return imu_vec3_t{ c * w[0] + s * w[1], -s * w[0] + c * w[1], w[2] };
 }
 
 // Which of the 6 room directions v is closest to, or BETWEEN if none is close.

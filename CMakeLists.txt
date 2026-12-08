@@ -43,11 +43,11 @@ add_executable(ADC_Test
         ADS7830.cpp
         Button.cpp
         StatusLed.cpp
-        imu.c
-        bno08x.c
+        imu.cpp
+        bno08x.cpp
         )
 
-# CEVA SH-2 library (plain C, unmodified) used by bno08x.c
+# CEVA SH-2 library (plain C, unmodified) used by bno08x.cpp
 add_subdirectory(sh2)
 
 # Warnings for our own sources (the sh2 library target is not affected)

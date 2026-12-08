@@ -1,5 +1,7 @@
 // =============================================================================
-// bno08x.c - implementation of the minimal BNO08x driver (see bno08x.h).
+// bno08x.cpp - implementation of the minimal BNO08x driver (see bno08x.h).
+// CHANGED (ASL glove): converted from C (Alex's bno08x.c) to C++. The SH-2
+// library in sh2/ is still plain C; its headers already support C++.
 //
 // The SH-2 library (sh2/) does all the protocol work. This file supplies the
 // two things it needs from us:
@@ -99,12 +101,14 @@ static uint32_t hal_get_time_us(sh2_Hal_t *self) {
     return time_us_32();
 }
 
+// Order must match struct sh2_Hal_s in sh2/include/sh2_hal.h:
+// open, close, read, write, getTimeUs.
 static sh2_Hal_t s_hal = {
-    .open      = hal_open,
-    .close     = hal_close,
-    .read      = hal_read,
-    .write     = hal_write,
-    .getTimeUs = hal_get_time_us,
+    hal_open,
+    hal_close,
+    hal_read,
+    hal_write,
+    hal_get_time_us,
 };
 
 // ---------------------------------------------------------------------------

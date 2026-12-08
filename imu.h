@@ -1,5 +1,5 @@
 // =============================================================================
-// imu.h - high-level IMU interface, built on the bno08x driver.
+// imu.h - high-level IMU interface, built on the bno08x driver (C++; was C).
 //
 // PURPOSE
 //   Hides the SH-2 details from main(): find the sensor, turn on the reports
@@ -24,9 +24,6 @@
 #include "bno08x.h"
 #include "imu_config.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 typedef struct { float x, y, z; } imu_vec3_t;
 typedef struct { float r, i, j, k; } imu_quat_t;   // r = real part
@@ -34,7 +31,7 @@ typedef struct { float r, i, j, k; } imu_quat_t;   // r = real part
 // Hand pose: which way the palm and the fingers point in the room (from the
 // quaternion). Up/down are locked to gravity; away/toward/left/right are
 // relative to the heading set by imu_zero_heading(). BETWEEN = tilted between
-// two directions, or heading not zeroed yet. See the pose section of imu.c.
+// two directions, or heading not zeroed yet. See the pose section of imu.cpp.
 typedef enum {
     IMU_DIR_BETWEEN = 0,
     IMU_DIR_UP, IMU_DIR_DOWN,
@@ -60,7 +57,7 @@ typedef struct {
     // see how close a sign sits to a zone edge (+-0.8 = POSE_MIN_COS).
     imu_vec3_t finger_dir, palm_dir;
 
-    // ADDED: worked out by imu_update() (see the ADDED section in imu.c)
+    // ADDED: worked out by imu_update() (see the ADDED section in imu.cpp)
     imu_pose_t pose;             // smoothed: only changes after a new pose holds ~100 ms
     bool still;                  // hand has barely rotated for ~250 ms.
                                  // Letter code: only accept a letter while this is true.
@@ -89,8 +86,5 @@ void imu_print(const imu_data_t *d);
 void imu_csv_header(void);
 void imu_csv_row(const imu_data_t *d, uint32_t t_ms);
 
-#ifdef __cplusplus
-}
-#endif
 
 #endif
