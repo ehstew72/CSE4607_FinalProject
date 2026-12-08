@@ -51,7 +51,6 @@ Each file has one job, and files are grouped by device: `src/devices/flex`, `imu
 | `src/devices/board/button.h/.c` | Hardware helper | Debounced push button: one event per press | Change debounce behaviour |
 | `src/devices/board/status_led.h/.c` | Hardware helper | LED blink patterns that never pause the program | Change LED patterns |
 | `CMakeLists.txt` | Build | Lists every source file and library | Add a new `.c` file |
-| `legacyC_V1/` | Archive | The original C version this project grew from; not built | Never; reference only |
 
 ## What happens every 10 ms
 
@@ -228,4 +227,4 @@ The next milestone is real per-letter templates recorded on the finished glove; 
 3. Add J and Z with a motion check on top of I and D.
 4. Mouse mode: cursor movement from the gyro, clicks from finger bends (`ble_hid_mouse_move()` / `ble_hid_mouse_click()` are ready; the serial test keys show how).
 
-**Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. `cpp-final` (branch `cpp-version`) = last C++ version; after that `main` is plain C · `ble-v1` = Bluetooth LE keyboard + mouse merged (IMU required). To go back, run `git checkout <tag> -- .` in the project folder.
+**Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. `cpp-final` (branch `cpp-version`) = last C++ version; after that `main` is plain C · `ble-v1` = Bluetooth LE keyboard + mouse merged (IMU required). To go back, run `git checkout <tag> -- .` in the project folder. The original C prototype (`legacyC_V1/`) was removed from `main` but is still in every tag up to `ble-v1` (`git checkout ble-v1 -- legacyC_V1`).

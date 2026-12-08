@@ -61,7 +61,6 @@ src/
     ├── ble/               ble_hid (keyboard + mouse), glove_gatt.gatt, btstack_config.h
     └── board/             button, status_led (Pico GPIO + on-board LED)
 docs/                      CODE_STRUCTURE.md, MATH.md, images/
-legacyC_V1/                original C version (not built)
 ```
 
 ## Documentation
