@@ -31,14 +31,17 @@ bool FlexSensors::init()
             return false;
     }
 
-    if (!update())
-        return false;
-
     // Start each filter at the first reading instead of 0, so the output does
     // not slowly ramp up from 0 after power-on.
+    return reseedFilters();
+}
+
+bool FlexSensors::reseedFilters()
+{
+    if (!update())
+        return false;
     for (uint8_t f = 0; f < NUM_FINGERS; f++)
         filterState_[f] = (uint16_t)(normalized_[f] << 8);
-
     return true;
 }
 
@@ -118,6 +121,12 @@ uint8_t FlexSensors::getFiltered(uint8_t finger) const
     return (uint8_t)(rounded > 255 ? 255 : rounded);
 }
 
+void FlexSensors::getFilteredAll(uint8_t values[NUM_FINGERS]) const
+{
+    for (uint8_t f = 0; f < NUM_FINGERS; f++)
+        values[f] = getFiltered(f);
+}
+
 bool FlexSensors::setCalibration(uint8_t finger, uint8_t straight, uint8_t bent)
 {
     if (finger >= NUM_FINGERS)
@@ -146,7 +155,8 @@ bool FlexSensors::isCalibrated(uint8_t finger) const
     return span <= -MIN_CALIBRATION_SPAN || span >= MIN_CALIBRATION_SPAN;
 }
 
-bool FlexSensors::averageAll(uint8_t averages[NUM_FINGERS], uint16_t samples)
+// Averages raw readings, or normalised readings if `normalized` is true.
+bool FlexSensors::averageAll(uint8_t averages[NUM_FINGERS], uint16_t samples, bool normalized)
 {
     if (samples == 0)
         return false;
@@ -159,7 +169,7 @@ bool FlexSensors::averageAll(uint8_t averages[NUM_FINGERS], uint16_t samples)
         if (!readAllRaw(reading))
             return false;
         for (uint8_t f = 0; f < NUM_FINGERS; f++)
-            sum[f] += reading[f];
+            sum[f] += normalized ? normalize(f, reading[f]) : reading[f];
         sleep_ms(CALIBRATION_SAMPLE_MS);   // spread samples out so they average real noise
     }
 
@@ -172,7 +182,7 @@ bool FlexSensors::averageAll(uint8_t averages[NUM_FINGERS], uint16_t samples)
 bool FlexSensors::captureStraight(uint16_t samples)
 {
     uint8_t average[NUM_FINGERS];
-    if (!averageAll(average, samples))
+    if (!averageAll(average, samples, false))
         return false;
     for (uint8_t f = 0; f < NUM_FINGERS; f++)
         calibration_[f].straight = average[f];
@@ -182,11 +192,16 @@ bool FlexSensors::captureStraight(uint16_t samples)
 bool FlexSensors::captureBent(uint16_t samples)
 {
     uint8_t average[NUM_FINGERS];
-    if (!averageAll(average, samples))
+    if (!averageAll(average, samples, false))
         return false;
     for (uint8_t f = 0; f < NUM_FINGERS; f++)
         calibration_[f].bent = average[f];
     return true;
+}
+
+bool FlexSensors::captureNormalized(uint8_t averages[NUM_FINGERS], uint16_t samples)
+{
+    return averageAll(averages, samples, true);
 }
 
 void FlexSensors::printCalibration() const

@@ -1,7 +1,9 @@
-// main.cpp - Flex sensor demo for the ASL glove
+// main.cpp - Flex sensor ASL letter recognition for the glove
 //
-// Samples all five flex sensors at 100 Hz on the ADS7830 and prints raw,
-// normalised and filtered values over USB serial at a lower rate.
+// Samples all five flex sensors at 100 Hz on the ADS7830, classifies the
+// filtered values against letter templates (currently L, V, W), and prints
+// "# LETTER: X" when a letter is held steadily. Raw, normalised and filtered
+// values are also streamed over USB serial at a lower rate.
 //
 // Calibration button (works without a serial connection):
 //   Press the button on GP15 (physical pin 20 -> GND on physical pin 18).
@@ -11,9 +13,13 @@
 //   c  run calibration (same as the button)
 //   o  switch output between readable text and CSV
 //   p  print the current calibration
+//   r  record a letter template: press r, then the letter, then hold the pose
+//   t  print the letter templates (paste-ready)
+//   s  pause/resume the 10 Hz reading stream (LETTER lines always print)
 //
 // In CSV mode every non-data line starts with '#', so MATLAB/Python can skip
-// them as comments (e.g. numpy.loadtxt(..., comments='#')).
+// them as comments (e.g. numpy.loadtxt(..., comments='#')). The letter columns
+// hold ASCII codes (76 = 'L', 86 = 'V', 87 = 'W', 0 = none) so every column is numeric.
 
 #include <stdio.h>
 #include "pico/stdlib.h"
@@ -21,6 +27,7 @@
 #include "pico/cyw43_arch.h"
 #include "ADS7830.h"
 #include "FlexSensors.h"
+#include "GestureClassifier.h"
 
 // ---- I2C bus (shared with the BNO085 at 0x4A) -------------------------------
 #define I2C_PORT        i2c0
@@ -64,10 +71,33 @@ static const FlexCalibration FLEX_CALIBRATION[NUM_FINGERS] = {
     { 109, 168 },   // PINKY
 };
 
+// ---- Letter recognition ------------------------------------------------------
+// Templates in normalised units: 0 = finger extended, 255 = fully bent.
+// These starting values are estimates from the handshapes. Replace them with
+// recorded ones: press 'r', then the letter, hold the pose, and paste the
+// printed line here (or press 't' to print the whole table).
+static const GestureTemplate GESTURE_TEMPLATES[] = {
+    //       THUMB INDEX MIDDLE RING PINKY
+    { 'L', {    0,    0,   255,  255,  255 } },   // thumb + index out
+    { 'V', {  200,    0,     0,  255,  255 } },   // index + middle out, thumb over ring/pinky
+    { 'W', {  200,    0,     0,    0,  255 } },   // index + middle + ring out, thumb over pinky
+};
+
+// Squared-distance threshold. 20000 allows an average error of about 63
+// counts (25%) per finger: sqrt(20000 / 5) = 63. Lower = stricter.
+#define GESTURE_MAX_DISTANCE    20000
+// The runner-up letter must be at least this % as far as the best match (200 = 2x).
+#define GESTURE_MARGIN_PERCENT  200
+// Same result for this many samples in a row before it counts (30 x 10 ms = 0.3 s).
+#define GESTURE_STABLE_SAMPLES  30
+
 static ADS7830     adc(I2C_PORT, ADS7830::DEFAULT_ADDRESS);
 static FlexSensors flexSensors(adc, FINGER_CHANNELS);
+static GestureClassifier classifier(GESTURE_TEMPLATES,
+                                    sizeof(GESTURE_TEMPLATES) / sizeof(GESTURE_TEMPLATES[0]));
 
-static bool csvOutput = false;
+static bool csvOutput    = false;
+static bool streamOutput = true;
 
 // -----------------------------------------------------------------------------
 
@@ -165,7 +195,23 @@ static void restoreCalibration(const FlexCalibration previous[NUM_FINGERS])
         flexSensors.setCalibration(f, previous[f].straight, previous[f].bent);
 }
 
+// After anything that pauses sampling or changes the calibration: restart the
+// filters at a fresh reading and clear the letter stability counter.
+static void resumeAfterPause()
+{
+    flexSensors.reseedFilters();
+    classifier.reset();
+}
+
+static void runCalibrationSteps();
+
 static void runCalibration()
+{
+    runCalibrationSteps();
+    resumeAfterPause();
+}
+
+static void runCalibrationSteps()
 {
     printf("# --- Calibration ---\n");
 
@@ -212,13 +258,69 @@ static void runCalibration()
     signalCalibrationDone();
 }
 
+// Waits up to `timeout_ms` for a printable key, skipping Enter/space (some
+// serial monitors send a line ending after each key). Returns -1 on timeout.
+static int waitForKey(uint32_t timeout_ms)
+{
+    absolute_time_t deadline = make_timeout_time_ms(timeout_ms);
+    while (!time_reached(deadline)) {
+        int key = getchar_timeout_us(10000);
+        if (key != PICO_ERROR_TIMEOUT && key > ' ' && key < 127)
+            return key;
+    }
+    return -1;
+}
+
+// Records one letter template: averages the normalised finger values while
+// the pose is held, uses it right away, and prints a line to paste into main.cpp.
+static void recordTemplate()
+{
+    printf("# --- Record letter template ---\n");
+    printf("# Type the letter to record (10 s)...\n");
+    int key = waitForKey(10000);
+    if (key < 0) {
+        printf("# Timed out - nothing recorded.\n");
+        return;
+    }
+    char letter = (key >= 'a' && key <= 'z') ? (char)(key - 'a' + 'A') : (char)key;
+    if (letter < 'A' || letter > 'Z') {
+        printf("# '%c' is not a letter - nothing recorded.\n", key);
+        return;
+    }
+
+    printf("# Form the letter %c and hold...\n", letter);
+    countdown(CALIBRATION_COUNTDOWN_S);
+    printf("#   capturing - keep holding\n");
+
+    uint8_t values[NUM_FINGERS];
+    if (!flexSensors.captureNormalized(values, CALIBRATION_SAMPLES)) {
+        printf("# ERROR: ADC read failed - nothing recorded.\n");
+        signalCalibrationError();
+        return;
+    }
+    if (!classifier.setTemplate(letter, values)) {
+        printf("# ERROR: template table full - nothing recorded.\n");
+        signalCalibrationError();
+        return;
+    }
+
+    printf("# Recorded %c (active now, lost on reset). Paste into GESTURE_TEMPLATES:\n", letter);
+    printf("#     { '%c', { %3u, %3u, %3u, %3u, %3u } },\n",
+           letter, values[0], values[1], values[2], values[3], values[4]);
+    signalCalibrationDone();
+}
+
 static void printCsvHeader()
 {
     printf("time_ms,"
            "raw_thumb,raw_index,raw_middle,raw_ring,raw_pinky,"
            "norm_thumb,norm_index,norm_middle,norm_ring,norm_pinky,"
-           "filt_thumb,filt_index,filt_middle,filt_ring,filt_pinky\n");
+           "filt_thumb,filt_index,filt_middle,filt_ring,filt_pinky,"
+           "best_letter,best_dist,accepted_letter,stable_letter\n");
 }
+
+// Letter for text output: '-' when there is none.
+static char letterOrDash(char c) { return (c == GestureClassifier::NO_GESTURE) ? '-' : c; }
 
 static void printReadings()
 {
@@ -227,14 +329,22 @@ static void printReadings()
         for (uint8_t f = 0; f < NUM_FINGERS; f++) printf(",%u", flexSensors.getRaw(f));
         for (uint8_t f = 0; f < NUM_FINGERS; f++) printf(",%u", flexSensors.getNormalized(f));
         for (uint8_t f = 0; f < NUM_FINGERS; f++) printf(",%u", flexSensors.getFiltered(f));
-        printf("\n");
+        const GestureClassifier::Match &m = classifier.lastMatch();
+        printf(",%u,%lu,%u,%u\n", (unsigned)m.best, (unsigned long)m.bestDistance,
+               (unsigned)m.accepted, (unsigned)classifier.stableLetter());
     } else {
         static const char *const LABEL[NUM_FINGERS] = { "Thumb", "Index", "Middle", "Ring", "Pinky" };
         for (uint8_t f = 0; f < NUM_FINGERS; f++) {
             printf("%s %3u/%3u/%3u  ", LABEL[f],
                    flexSensors.getRaw(f), flexSensors.getNormalized(f), flexSensors.getFiltered(f));
         }
-        printf("  (raw/norm/filt)\n");
+        // Closest letter (distance), runner-up (distance) -> accepted / stable
+        const GestureClassifier::Match &m = classifier.lastMatch();
+        printf("| %c %6lu  %c %6lu -> %c [%c]\n",
+               letterOrDash(m.best), (unsigned long)m.bestDistance,
+               letterOrDash(m.runnerUp),
+               (unsigned long)(m.runnerUpDistance == UINT32_MAX ? 0 : m.runnerUpDistance),
+               letterOrDash(m.accepted), letterOrDash(classifier.stableLetter()));
     }
 }
 
@@ -252,6 +362,17 @@ static void handleKey(int key)
         break;
     case 'p':
         flexSensors.printCalibration();
+        break;
+    case 'r':
+        recordTemplate();
+        resumeAfterPause();
+        break;
+    case 't':
+        classifier.printTemplates();
+        break;
+    case 's':
+        streamOutput = !streamOutput;
+        printf("# Reading stream %s\n", streamOutput ? "on" : "paused");
         break;
     default:
         break;
@@ -286,7 +407,11 @@ int main()
                ADS7830::DEFAULT_ADDRESS);
         sleep_ms(1000);
     }
-    printf("# ADS7830 ready. Calibrate: button on GP15 (pin 20) or key 'c'.  o = text/CSV, p = print calibration\n");
+    classifier.setThresholds(GESTURE_MAX_DISTANCE, GESTURE_MARGIN_PERCENT, GESTURE_STABLE_SAMPLES);
+
+    printf("# ADS7830 ready. Calibrate: button on GP15 (pin 20) or key 'c'.\n");
+    printf("# Keys: o = text/CSV, p = calibration, r = record letter, t = templates, s = pause stream\n");
+    printf("# Text columns: finger raw/norm/filt | best dist  runner-up dist -> accepted [stable]\n");
 
     absolute_time_t nextSample = make_timeout_time_us(SAMPLE_PERIOD_US);
     absolute_time_t nextPrint  = make_timeout_time_us(PRINT_PERIOD_US);
@@ -299,10 +424,20 @@ int main()
     while (true) {
         // 100 Hz: read all five sensors.
         if (periodElapsed(nextSample, SAMPLE_PERIOD_US)) {
-            if (flexSensors.update())
+            if (flexSensors.update()) {
                 haveNewData = true;
-            else
+
+                // Distance -> closest -> threshold -> stable (see GestureClassifier.h).
+                uint8_t fingers[NUM_FINGERS];
+                flexSensors.getFilteredAll(fingers);
+                if (classifier.update(fingers) &&
+                    classifier.stableLetter() != GestureClassifier::NO_GESTURE) {
+                    // A new letter is being held. (OLED update goes here later.)
+                    printf("# LETTER: %c\n", classifier.stableLetter());
+                }
+            } else {
                 failedUpdates++;
+            }
 
             // The button is checked on the same 10 ms tick, which also debounces it.
             if (calibrationButtonPressed())
@@ -316,7 +451,7 @@ int main()
                        (unsigned long)failedUpdates, (unsigned long)adc.failureCount());
                 failedUpdates = 0;
             }
-            if (haveNewData) {
+            if (haveNewData && streamOutput) {
                 printReadings();
                 haveNewData = false;
             }

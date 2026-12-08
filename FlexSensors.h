@@ -41,6 +41,7 @@ public:
     uint8_t getRaw(uint8_t finger) const;
     uint8_t getNormalized(uint8_t finger) const;   // 0 = extended, 255 = fully bent
     uint8_t getFiltered(uint8_t finger) const;     // low-pass filtered normalised value
+    void    getFilteredAll(uint8_t values[NUM_FINGERS]) const;
 
     // Sets one finger's calibration. Returns false (and keeps the old values)
     // if the finger is invalid or the span is smaller than MIN_CALIBRATION_SPAN.
@@ -55,6 +56,16 @@ public:
     bool captureStraight(uint16_t samples = 50);
     bool captureBent(uint16_t samples = 50);
 
+    // Averages `samples` NORMALISED readings of all five fingers (uses the
+    // current calibration). Used to record gesture templates. Blocks like the
+    // capture functions above. Returns false on an ADC failure.
+    bool captureNormalized(uint8_t averages[NUM_FINGERS], uint16_t samples = 50);
+
+    // Takes a fresh reading and restarts every filter at it. Call after a
+    // pause or a calibration change so the filtered output does not slowly
+    // glide over from old values. Returns false on an ADC failure.
+    bool reseedFilters();
+
     // Prints the calibration over USB serial, formatted so it can be pasted
     // into main.cpp as hard-coded values.
     void printCalibration() const;
@@ -65,7 +76,7 @@ public:
 
 private:
     bool readAllRaw(uint8_t values[NUM_FINGERS]);
-    bool averageAll(uint8_t averages[NUM_FINGERS], uint16_t samples);
+    bool averageAll(uint8_t averages[NUM_FINGERS], uint16_t samples, bool normalized);
     uint8_t normalize(uint8_t finger, uint8_t raw) const;
 
     ADS7830 &adc_;

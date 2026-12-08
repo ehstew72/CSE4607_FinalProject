@@ -35,7 +35,7 @@ pico_sdk_init()
 
 # Add executable. Default name is the project name, version 0.1
 
-add_executable(ADC_Test main.cpp ADS7830.cpp FlexSensors.cpp)
+add_executable(ADC_Test main.cpp ADS7830.cpp FlexSensors.cpp GestureClassifier.cpp)
 
 pico_set_program_name(ADC_Test "ADC_Test")
 pico_set_program_version(ADC_Test "0.1")
