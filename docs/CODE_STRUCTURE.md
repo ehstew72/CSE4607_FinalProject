@@ -15,7 +15,7 @@ The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL k
 | Mode switching between ASL and mouse | Working |
 | Letter templates recorded from the glove at runtime | Working |
 | OLED display: mode, calibration steps, candidate letter, typed text | Working |
-| IMU orientation in letter recognition | On: every template includes gravity (weight 4) |
+| IMU orientation in letter recognition | On: every template includes gravity (weight 8 = ×2) |
 | Mouse mode | Placeholder: shows palm and finger direction only |
 | BLE wireless | Not started |
 
@@ -58,7 +58,7 @@ In ASL mode, every 10 ms tick runs the same loop as the hand-drawn ASL mode diag
 
 ![ASL mode pipeline: one pass every 10 ms](images/asl-pipeline.png)
 
-- **Thresholds:** the closest distance must be at most 32000 (5 fingers + 3 gravity values), and the runner-up letter at least 2× farther away.
+- **Thresholds:** the closest distance must be at most 44000 (5 fingers + 3 gravity values at ×2), and the runner-up letter at least 2× farther away.
 - **Stable + still:** the same letter must win 30 ticks in a row (0.3 s) while the IMU reports the hand is still.
 - **Typed once:** holding a letter types it once; relax or change letters to type again.
 
@@ -162,10 +162,10 @@ The table holds up to 32 templates, and a letter may have several (variants). Wi
 
 | Setting in `config.h` | Default | Raise it if… | Lower it if… |
 | --- | --- | --- | --- |
-| `GESTURE_MAX_DISTANCE` | 32000 | Good letters show `-> -` with a first distance just over the limit | Relaxed or random hand poses get typed |
+| `GESTURE_MAX_DISTANCE` | 44000 | Good letters show `-> -` with a first distance just over the limit | Relaxed or random hand poses get typed |
 | `GESTURE_MARGIN_PERCENT` | 200 | Similar letters get mixed up | Clear letters are rejected as ambiguous |
 | `GESTURE_STABLE_TICKS` | 30 (0.3 s) | Letters type while passing through | Typing feels slow |
-| `GESTURE_GRAVITY_WEIGHT` | 4 (on) | Orientation letters get confused | Small wrist angles cause rejections |
+| `GESTURE_GRAVITY_WEIGHT` | 8 (on, ×2) | Orientation letters get confused | Small wrist angles cause rejections |
 | `GESTURE_REQUIRE_STILL` | true | — | Set false to ignore the IMU stillness check |
 
 The most reliable way to set the threshold: switch to CSV (`o`), sign each letter several times and also relax or move between letters, then plot `best_dist` and put the threshold in the gap between the two groups.

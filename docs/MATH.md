@@ -110,7 +110,7 @@ Each reading is a feature vector **x** = (thumb, index, middle, ring, pinky, g_x
 
 $$D(\mathbf{x}, \mathbf{t}) = \frac{1}{4} \sum_{i=1}^{8} w_i \,(x_i - t_i)^2$$
 
-- With every weight w_i = 4 (= ×1.0, the current setting), this is the plain **squared Euclidean distance** Σ (x_i − t_i)².
+- With every weight w_i = 4 (= ×1.0), this is the plain **squared Euclidean distance** Σ (x_i − t_i)². The glove currently uses ×1.0 for the fingers and **×2 (w = 8) for the three gravity values**, because V and H have almost the same fingers and only orientation separates them.
 - Weights are stored in quarters (4 = ×1.0, 2 = ×0.5, 0 = ignore) so everything stays in integers. Setting the three gravity weights to 0 turns orientation off.
 - **Why squared?** The ordinary Euclidean distance is √D. The square root never changes which letter is closest, so skipping it saves time. Squaring also punishes one very wrong finger much more than several slightly-off ones, which suits letters that differ by one finger.
 - **Size:** one finger completely wrong adds 255² = 65 025. The largest possible value (8 features × max weight × 255²) is 132.7 million, which fits in a 32-bit integer.
@@ -141,16 +141,16 @@ $$D_2 \ge \frac{\text{margin}}{100} \cdot D_1 \qquad\text{(clearly better than t
 
 | Setting | Value | Meaning |
 |---|---|---|
-| D_max (`GESTURE_MAX_DISTANCE`) | 32 000 | average error ≤ √(32000/8) ≈ 63 counts (25 %) per feature |
+| D_max (`GESTURE_MAX_DISTANCE`) | 44 000 | average error ≤ √(44000/11) ≈ 63 counts (25 %) per feature (gravity at ×2 counts as 3 × 2 = 6 of the 11) |
 | margin (`GESTURE_MARGIN_PERCENT`) | 200 | runner-up must be at least 2× as far away |
 
 - The first rule rejects a relaxed hand or a pose that is not a letter.
 - The second rejects ambiguous poses halfway between two letters. Exactly halfway, D₁ = D₂, so the ratio is 1 and the letter is rejected.
 - The margin test is computed as D₂ · 100 ≥ D₁ · margin in 64-bit integers, so it cannot overflow and needs no division.
 
-**Example:** the H reading above has D₁ = 528 ≤ 32 000 ✓ and D₂ = 27 659 ≥ 2 × 528 ✓ → **accepted as H**.
+**Example:** the H reading above has D₁ = 528 ≤ 44 000 ✓ and D₂ = 27 659 ≥ 2 × 528 ✓ → **accepted as H**.
 
-**Threshold when features are added.** For F features with a tolerance of e counts each, D_max ≈ F · e². That is why the threshold went from 20 000 (5 fingers, e = 63) to 32 000 (8 features, e = 63) when gravity was turned on.
+**Threshold when features are added.** For F features with a tolerance of e counts each, D_max ≈ F · e². That is why the threshold went from 20 000 (5 fingers, e = 63) to 32 000 (8 features) when gravity was turned on, and to 44 000 when gravity's weight was doubled (5 + 3 × 2 = 11 finger-equivalents).
 
 ---
 
@@ -195,8 +195,8 @@ A perfect match fills the bar; anything at or beyond D_max is empty. Rounding to
 | α | filter coefficient | 1/4 |
 | τ | filter time constant | ≈ 35 ms |
 | x, t | reading and template vectors | 8 features, 0–255 |
-| w_i | feature weight (quarters) | 4 = ×1.0 |
+| w_i | feature weight (quarters) | 4 = ×1.0 (fingers), 8 = ×2 (gravity) |
 | D | weighted squared distance | 0 = perfect match |
-| D_max | acceptance threshold | 32 000 |
+| D_max | acceptance threshold | 44 000 |
 | margin | runner-up ratio | 200 % |
 | N | ticks to confirm | 30 (0.3 s) |
