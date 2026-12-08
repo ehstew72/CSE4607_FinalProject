@@ -33,23 +33,23 @@ The code is stacked in layers, and each layer only calls the one below it.
 
 ## File-by-file guide
 
-Each file has one job. Most day-to-day changes happen in `config.h`; the other files change only when you add a feature.
+Each file has one job, and files are grouped by device: `src/devices/flex`, `imu`, `oled`, `ble` and `board`, plus `src/app` and `src/recognition`. Every folder is on the include path, so files include each other by name only. Most day-to-day changes happen in `src/config.h`; the other files change only when you add a feature.
 
 | File | Layer | What it does | Edit it when you want to… |
 | --- | --- | --- | --- |
-| `config.h` | Settings | Pins, timing, display settings, flex calibration, letter templates, recognition thresholds | Paste in a calibration or letter, move a pin, tune recognition or the display |
-| `main.c` | Start-up | Sets up USB, the LED chip, Bluetooth, the I2C bus (with a device scan), buttons, sensors and the OLED, then runs the main loop | Add a new device to start-up |
-| `app_state_machine.h/.c` | App | The modes: ASL keyboard, mouse, calibration, recording, plus the IMU-lost pause. Sends letters and test mouse input over Bluetooth. Serial keys, printed output, and what the OLED should show | Change what a mode does, add a mode or a key |
-| `ble_hid.h/.c`, `glove_gatt.gatt`, `btstack_config.h` | Output | Bluetooth LE keyboard + mouse (HID over GATT): `ble_hid_type()`, `ble_hid_mouse_move()`, `ble_hid_mouse_click()`. Built from BTstack's HOG demos (from Alex's repo) | Rarely; to send new keys or change the BLE name |
-| `glove_display.h/.c` | App | The OLED screens for each mode, calibration steps and result banners; redraws only when something changes | Change what the screen shows |
-| `gesture_classifier.h/.c` | Recognition | Distance to every template, closest letter, thresholds, stability check | Change how letters are matched |
-| `flex_sensors.h/.c` | Sensors | Reads 5 fingers, normalizes to 0–255 with the calibration, low-pass filters | Change filtering or normalization |
-| `imu.h/.c`, `imu_config.h` | Sensors | Reads the IMU: orientation, gravity, gyro, hand pose, "still" flag, and `imu_alive()` (IMU still sending?) (from Alex's repo) | Turn IMU reports on or off, tune stillness or the lost-IMU timeout |
-| `ads7830.h/.c` | Driver | Talks to the ADC chip over I2C, one channel at a time | Rarely; only for ADC changes |
-| `bno08x.h/.c`, `sh2/` | Driver | Talks to the BNO085 over I2C using CEVA's SH-2 library (unmodified, plain C) | Rarely |
-| `ssd1306.h/.c`, `font5x7.h` | Driver | Talks to the OLED over I2C, one 128-byte page per loop pass; 5×7 pixel font | Rarely; only for a different display |
-| `button.h/.c` | Hardware helper | Debounced push button: one event per press | Change debounce behaviour |
-| `status_led.h/.c` | Hardware helper | LED blink patterns that never pause the program | Change LED patterns |
+| `src/config.h` | Settings | Pins, timing, display settings, flex calibration, letter templates, recognition thresholds | Paste in a calibration or letter, move a pin, tune recognition or the display |
+| `src/main.c` | Start-up | Sets up USB, the LED chip, Bluetooth, the I2C bus (with a device scan), buttons, sensors and the OLED, then runs the main loop | Add a new device to start-up |
+| `src/app/app_state_machine.h/.c` | App | The modes: ASL keyboard, mouse, calibration, recording, plus the IMU-lost pause. Sends letters and test mouse input over Bluetooth. Serial keys, printed output, and what the OLED should show | Change what a mode does, add a mode or a key |
+| `src/devices/ble/`: `ble_hid.h/.c`, `glove_gatt.gatt`, `btstack_config.h` | Output | Bluetooth LE keyboard + mouse (HID over GATT): `ble_hid_type()`, `ble_hid_mouse_move()`, `ble_hid_mouse_click()`. Built from BTstack's HOG demos (from Alex's repo) | Rarely; to send new keys or change the BLE name |
+| `src/devices/oled/glove_display.h/.c` | App | The OLED screens for each mode, calibration steps and result banners; redraws only when something changes | Change what the screen shows |
+| `src/recognition/gesture_classifier.h/.c` | Recognition | Distance to every template, closest letter, thresholds, stability check | Change how letters are matched |
+| `src/devices/flex/flex_sensors.h/.c` | Sensors | Reads 5 fingers, normalizes to 0–255 with the calibration, low-pass filters | Change filtering or normalization |
+| `src/devices/imu/`: `imu.h/.c`, `imu_config.h` | Sensors | Reads the IMU: orientation, gravity, gyro, hand pose, "still" flag, and `imu_alive()` (IMU still sending?) (from Alex's repo) | Turn IMU reports on or off, tune stillness or the lost-IMU timeout |
+| `src/devices/flex/ads7830.h/.c` | Driver | Talks to the ADC chip over I2C, one channel at a time | Rarely; only for ADC changes |
+| `src/devices/imu/`: `bno08x.h/.c`, `sh2/` | Driver | Talks to the BNO085 over I2C using CEVA's SH-2 library (unmodified, plain C) | Rarely |
+| `src/devices/oled/`: `ssd1306.h/.c`, `font5x7.h` | Driver | Talks to the OLED over I2C, one 128-byte page per loop pass; 5×7 pixel font | Rarely; only for a different display |
+| `src/devices/board/button.h/.c` | Hardware helper | Debounced push button: one event per press | Change debounce behaviour |
+| `src/devices/board/status_led.h/.c` | Hardware helper | LED blink patterns that never pause the program | Change LED patterns |
 | `CMakeLists.txt` | Build | Lists every source file and library | Add a new `.c` file |
 | `legacyC_V1/` | Archive | The original C version this project grew from; not built | Never; reference only |
 

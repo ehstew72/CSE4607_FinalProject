@@ -44,11 +44,31 @@ The glove does not run without the IMU, and it never reconnects to it on its own
 - **At start-up** it waits for the IMU and prints `IMU not responding ... glove paused` every second (OLED: IMU NOT FOUND).
 - **If the IMU stops sending** for 0.5 s while running, the glove pauses: no letters, no Bluetooth input, no calibration. Serial prints `glove PAUSED` every 5 s, the OLED shows PAUSED and the LED flickers. Fix the wiring and press reset.
 
+## Project layout
+
+Each device has its own folder under `src/devices/`; everything is listed in `CMakeLists.txt`.
+
+```
+src/
+├── main.c                 start-up + main loop
+├── config.h               every pin, threshold, calibration value and letter template
+├── app/                   app_state_machine: modes, serial keys, output
+├── recognition/           gesture_classifier: distance, thresholds, stability (no hardware)
+└── devices/
+    ├── flex/              ads7830 (ADC driver), flex_sensors (calibrate, normalize, filter)
+    ├── imu/               bno08x (driver), imu (pose, gravity, still), imu_config.h, sh2/ (CEVA library)
+    ├── oled/              ssd1306 (driver), font5x7.h, glove_display (screens)
+    ├── ble/               ble_hid (keyboard + mouse), glove_gatt.gatt, btstack_config.h
+    └── board/             button, status_led (Pico GPIO + on-board LED)
+docs/                      CODE_STRUCTURE.md, MATH.md, images/
+legacyC_V1/                original C version (not built)
+```
+
 ## Documentation
 
 - [docs/CODE_STRUCTURE.md](docs/CODE_STRUCTURE.md) — how the code is organized, the state machine, keys, OLED screens, tuning and wiring.
 - [docs/MATH.md](docs/MATH.md) — the formulas: normalization, low-pass filter, squared Euclidean distance, thresholds.
-- `config.h` — every pin, threshold, calibration value and letter template.
+- `src/config.h` — every pin, threshold, calibration value and letter template.
 
 ## Credits
 

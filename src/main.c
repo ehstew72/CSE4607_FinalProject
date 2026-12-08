@@ -5,15 +5,17 @@
 // Behaviour (modes, calibration, letter recognition) lives in app_state_machine.
 // Everything you are likely to tune is in config.h.
 //
-//   ads7830.*              ADC driver
-//   flex_sensors.*         flex calibration / normalise / filter
-//   bno08x.*, imu.*, sh2/  BNO085 IMU, required (from Alex's repo; see imu_config.h)
-//   ble_hid.*              Bluetooth LE keyboard + mouse (from Alex's repo)
-//   gesture_classifier.*   distance -> closest -> threshold -> stable
-//   app_state_machine.*    ASL keyboard / mouse / calibration states
-//   button.*, status_led.* debounced buttons, non-blocking LED patterns
-//   ssd1306.*, font5x7.h   OLED driver (sends one page per loop pass)
-//   glove_display.*        what the OLED shows in each mode
+// Files (src/ ...):
+//   main.c, config.h                       start-up + every setting
+//   app/app_state_machine.*                ASL keyboard / mouse / calibration states
+//   recognition/gesture_classifier.*       distance -> closest -> threshold -> stable
+//   devices/flex/   ads7830.*              ADC driver
+//                   flex_sensors.*         flex calibration / normalise / filter
+//   devices/imu/    bno08x.*, imu.*, sh2/  BNO085 IMU, required (from Alex's repo; see imu_config.h)
+//   devices/oled/   ssd1306.*, font5x7.h   OLED driver (sends one page per loop pass)
+//                   glove_display.*        what the OLED shows in each mode
+//   devices/ble/    ble_hid.*              Bluetooth LE keyboard + mouse (from Alex's repo)
+//   devices/board/  button.*, status_led.* debounced buttons, non-blocking LED patterns
 //
 // Serial output: lines starting with '#' are messages; in CSV mode every
 // other line is data (numpy.loadtxt(..., comments='#') skips the messages).
