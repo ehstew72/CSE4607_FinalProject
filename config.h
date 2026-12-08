@@ -73,25 +73,28 @@ static const flex_calibration_t FLEX_CALIBRATION[NUM_FINGERS] = {
 // gesture_classifier.h). Record your own in ASL mode: press 'r', then the
 // letter, hold the pose, and paste the printed line here ('t' prints all).
 //
-// The gravity values below are placeholders (128) - they are ignored while
-// GESTURE_GRAVITY_WEIGHT is 0. Once you have re-recorded every template with
-// the IMU attached, set the weight to e.g. 4 (x1.0).
+// Recorded on the assembled glove with the IMU attached (2026-12-08).
+// Gravity (GX GY GZ) is part of every template, so hold each letter at the
+// angle it was recorded at. Closest pairs: L-T (differ in thumb + index) and
+// V-W / V-H (H is V turned sideways - gravity tells them apart).
 static const gesture_template_t GESTURE_TEMPLATES[] = {
     //       THUMB INDEX MIDDLE RING PINKY   GX   GY   GZ
-    { 'L', {    0,    0,   255,  255,  255,  128, 128, 128 } },   // thumb + index out
-    { 'V', {  200,    0,     0,  255,  255,  128, 128, 128 } },   // index + middle out
-    { 'W', {  200,    0,     0,    0,  255,  128, 128, 128 } },   // index + middle + ring out
+    { 'L', {    0,   89,   239,  255,  242,   21, 152, 191 } },
+    { 'V', {  180,   46,     0,  222,  182,   26, 146, 199 } },
+    { 'W', {  160,    0,     0,   71,  229,   43, 150, 218 } },
+    { 'H', {  218,   46,     0,  141,  168,   89,  15, 169 } },
+    { 'O', {   39,  154,   137,  103,   96,    9, 131, 169 } },
+    { 'T', {   91,  195,   208,  226,  246,   34, 169, 201 } },
 };
 
 // Weights in quarters: 4 = x1.0, 2 = x0.5, 0 = ignore.
 #define GESTURE_FINGER_WEIGHT  4
-#define GESTURE_GRAVITY_WEIGHT 0   // 0 until templates include gravity
+#define GESTURE_GRAVITY_WEIGHT 4   // orientation ON: each gravity axis counts like one finger
 
-// Weighted squared-distance threshold. With only the 5 fingers counted,
-// 20000 allows an average error of about 63 counts (25%) per finger:
-// sqrt(20000 / 5) = 63. When the gravity weight is turned on, scale this up
-// (about x8/5 at equal weights) and re-tune from CSV data.
-#define GESTURE_MAX_DISTANCE   20000
+// Weighted squared-distance threshold over 8 features (5 fingers + 3 gravity).
+// 32000 allows an average error of about 63 counts (25%) per feature:
+// sqrt(32000 / 8) = 63. Lower = stricter; re-tune from CSV data if needed.
+#define GESTURE_MAX_DISTANCE   32000
 // The runner-up letter must be at least this % as far as the best match (200 = 2x).
 #define GESTURE_MARGIN_PERCENT 200
 // Same result for this many ticks in a row before it counts (30 x 10 ms = 0.3 s).

@@ -2,7 +2,7 @@
 
 Firmware for a sign-language glove on a **Raspberry Pi Pico 2 W**, written in **C** (this `c-version` branch; `main` holds the same firmware in C++). Five flex sensors (through an ADS7830 ADC) and a BNO085 IMU read the hand; the glove recognizes ASL letters and types them over USB serial and on a small OLED screen. A second mode (air mouse) is planned.
 
-**Current state:** ASL keyboard mode recognizes L, V and W; calibration, mode switching, letter recording and the OLED work. Mouse mode is a placeholder; Bluetooth output is not started.
+**Current state:** ASL keyboard mode recognizes L, V, W, H, O and T (with IMU orientation); calibration, mode switching, letter recording and the OLED work. Mouse mode is a placeholder; Bluetooth output is not started.
 
 ## Hardware
 

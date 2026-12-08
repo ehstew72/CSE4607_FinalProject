@@ -6,7 +6,7 @@
 
 ## Overview
 
-The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL keyboard over USB serial**: it reads five flex sensors and a BNO085 IMU, recognizes the letters L, V and W, and prints each recognized letter as typed text over USB serial and on a small OLED screen.
+The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL keyboard over USB serial**: it reads five flex sensors and a BNO085 IMU, recognizes the letters L, V, W, H, O and T, and prints each recognized letter as typed text over USB serial and on a small OLED screen.
 
 | Feature | Status |
 | --- | --- |
@@ -15,7 +15,7 @@ The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL k
 | Mode switching between ASL and mouse | Working |
 | Letter templates recorded from the glove at runtime | Working |
 | OLED display: mode, calibration steps, candidate letter, typed text | Working |
-| IMU orientation in letter recognition | Built in, off until templates include gravity |
+| IMU orientation in letter recognition | On: every template includes gravity (weight 4) |
 | Mouse mode | Placeholder: shows palm and finger direction only |
 | BLE wireless | Not started |
 
@@ -56,7 +56,7 @@ In ASL mode, every 10 ms tick runs the same loop as the hand-drawn ASL mode diag
 
 ![ASL mode pipeline: one pass every 10 ms](images/asl-pipeline.png)
 
-- **Thresholds:** the closest distance must be at most 20000, and the runner-up letter at least 2× farther away.
+- **Thresholds:** the closest distance must be at most 32000 (5 fingers + 3 gravity values), and the runner-up letter at least 2× farther away.
 - **Stable + still:** the same letter must win 30 ticks in a row (0.3 s) while the IMU reports the hand is still.
 - **Typed once:** holding a letter types it once; relax or change letters to type again.
 
@@ -160,10 +160,10 @@ The table holds up to 32 templates, and a letter may have several (variants). Wi
 
 | Setting in `config.h` | Default | Raise it if… | Lower it if… |
 | --- | --- | --- | --- |
-| `GESTURE_MAX_DISTANCE` | 20000 | Good letters show `-> -` with a first distance just over the limit | Relaxed or random hand poses get typed |
+| `GESTURE_MAX_DISTANCE` | 32000 | Good letters show `-> -` with a first distance just over the limit | Relaxed or random hand poses get typed |
 | `GESTURE_MARGIN_PERCENT` | 200 | Similar letters get mixed up | Clear letters are rejected as ambiguous |
 | `GESTURE_STABLE_TICKS` | 30 (0.3 s) | Letters type while passing through | Typing feels slow |
-| `GESTURE_GRAVITY_WEIGHT` | 0 (off) | Orientation letters get confused | Small wrist angles cause rejections |
+| `GESTURE_GRAVITY_WEIGHT` | 4 (on) | Orientation letters get confused | Small wrist angles cause rejections |
 | `GESTURE_REQUIRE_STILL` | true | — | Set false to ignore the IMU stillness check |
 
 The most reliable way to set the threshold: switch to CSV (`o`), sign each letter several times and also relax or move between letters, then plot `best_dist` and put the threshold in the gap between the two groups.
@@ -208,16 +208,14 @@ The next milestone is real per-letter templates recorded on the finished glove; 
 - Calibration and recorded letters are lost on reset until pasted into `config.h`. Saving them to the Pico's flash would remove that step.
 - Five flex sensors cannot separate letters that differ only by thumb position (A, S, E, M, N, T) or finger spread (U, V, R).
 - Letters that differ by orientation (G/Q, K/P, H/U) need the gravity weight turned on; letters with motion (J, Z) need a gyro-based motion check that is not written yet.
-- The L, V, W templates are estimates until re-recorded.
 - The IMU stillness timing (`STILL_MS` in `imu.c`) is 50 ms, while its comment says about 250 ms; raise it if letters confirm while the hand is still settling.
 
 **Next steps, in order**
 
-1. Calibrate on the final glove and record L, V, W; paste both into `config.h`.
-2. Re-record with the IMU and turn on the gravity weight.
-3. Add the orientation letters G, H, K, P, Q.
-4. Add J and Z with a motion check on top of I and D.
-5. Mouse mode: cursor movement from the gyro.
-6. BLE keyboard output, sending keys only where a letter is typed, so a held letter sends one key.
+1. Test L, V, W, H, O, T on the glove; tune `GESTURE_MAX_DISTANCE` and the gravity weight from CSV data.
+2. Add the remaining orientation letters G, K, P, Q.
+3. Add J and Z with a motion check on top of I and D.
+4. Mouse mode: cursor movement from the gyro.
+5. BLE keyboard output, sending keys only where a letter is typed, so a held letter sends one key.
 
 **Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. Branch `c-version` = the same firmware converted to plain C. To go back, run `git checkout <tag> -- .` in the project folder.
