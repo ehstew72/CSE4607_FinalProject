@@ -69,6 +69,7 @@ static void scanI2CBus()
         }
     }
     printf(found ? "\n" : " none - check SDA/SCL wiring and power\n");
+    printf("# (an SSD1306 OLED may not show up in this read-based scan; it is checked separately)\n");
 }
 
 // Non-blocking periodic timer. Returns true once per period. If the loop fell

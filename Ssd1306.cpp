@@ -40,14 +40,16 @@ bool Ssd1306::command(const uint8_t *cmds, uint8_t count)
 
 bool Ssd1306::init(uint8_t address, uint8_t altAddress, bool rotate180)
 {
-    // Find the display: a 1-byte read is ACKed only if something is there.
-    uint8_t dummy;
+    // Find the display by WRITING a no-op command (0xE3). Some SSD1306 boards
+    // do not answer I2C reads, so a read-based check can miss a display that
+    // is wired correctly; every SSD1306 accepts this write.
+    const uint8_t nop[2] = { CTRL_COMMANDS, 0xE3 };
     const uint8_t candidates[2] = { address, altAddress };
     present_ = false;
     for (uint8_t i = 0; i < 2 && !present_; i++) {
         if (candidates[i] == 0)
             continue;
-        if (i2c_read_timeout_us(i2c_, candidates[i], &dummy, 1, false, 2000) == 1) {
+        if (i2c_write_timeout_us(i2c_, candidates[i], nop, 2, false, 2000) == 2) {
             address_ = candidates[i];
             present_ = true;
         }
