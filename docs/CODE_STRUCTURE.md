@@ -2,7 +2,7 @@
 
 > Copy of the team's Code Structure Guide doc, kept in the repo. Keep both in sync when the design changes.
 >
-> **This is the `c-version` branch: the firmware is written in plain C.** The `main` branch holds the same firmware in C++. File names here are the C ones (`snake_case`); the three diagrams still show the C++ file names, which map one-to-one (for example `AppStateMachine` = `app_state_machine`).
+> The firmware is written in plain C. An earlier C++ version (same behaviour, CamelCase class names) is kept on the `cpp-version` branch and the `cpp-final` tag.
 
 ## Overview
 
@@ -218,4 +218,4 @@ The next milestone is real per-letter templates recorded on the finished glove; 
 4. Mouse mode: cursor movement from the gyro.
 5. BLE keyboard output, sending keys only where a letter is typed, so a held letter sends one key.
 
-**Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. Branch `c-version` = the same firmware converted to plain C. To go back, run `git checkout <tag> -- .` in the project folder.
+**Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. `cpp-final` (branch `cpp-version`) = last C++ version. After that, `main` is plain C. To go back, run `git checkout <tag> -- .` in the project folder.
