@@ -1,11 +1,9 @@
-// GestureClassifier.cpp - Nearest-template ASL letter recognition from finger bend values
+// GestureClassifier.cpp - Nearest-template ASL letter recognition
 #include "GestureClassifier.h"
 
 #include <stdio.h>
 
-static const char *const FINGER_NAMES[NUM_FINGERS] = { "THUMB", "INDEX", "MIDDLE", "RING", "PINKY" };
-
-// Defaults; main.cpp normally overrides these with setThresholds().
+// Defaults; the app normally overrides these with setThresholds().
 static constexpr uint32_t DEFAULT_MAX_DISTANCE   = 20000;
 static constexpr uint16_t DEFAULT_MARGIN_PERCENT = 200;
 static constexpr uint16_t DEFAULT_STABLE_SAMPLES = 30;
@@ -18,6 +16,8 @@ GestureClassifier::GestureClassifier(const GestureTemplate *templates, uint8_t c
 {
     for (uint8_t i = 0; i < count && i < MAX_TEMPLATES; i++)
         templates_[count_++] = templates[i];
+    for (uint8_t f = 0; f < NUM_FEATURES; f++)
+        weight_[f] = WEIGHT_ONE;
     reset();
 }
 
@@ -28,6 +28,17 @@ void GestureClassifier::setThresholds(uint32_t maxDistance, uint16_t marginPerce
     stableSamples_ = (stableSamples == 0) ? 1 : stableSamples;
 }
 
+void GestureClassifier::setWeight(uint8_t feature, uint8_t weight)
+{
+    if (feature < NUM_FEATURES)
+        weight_[feature] = weight;
+}
+
+uint8_t GestureClassifier::weight(uint8_t feature) const
+{
+    return (feature < NUM_FEATURES) ? weight_[feature] : 0;
+}
+
 void GestureClassifier::reset()
 {
     match_          = { NO_GESTURE, UINT32_MAX, NO_GESTURE, UINT32_MAX, NO_GESTURE };
@@ -36,24 +47,27 @@ void GestureClassifier::reset()
     stable_         = NO_GESTURE;
 }
 
-uint32_t GestureClassifier::squaredDistance(const uint8_t a[NUM_FINGERS], const uint8_t b[NUM_FINGERS])
+uint32_t GestureClassifier::distance(const uint8_t a[NUM_FEATURES], const uint8_t b[NUM_FEATURES]) const
 {
-    // Largest possible value: 5 x 255^2 = 325,125, which fits easily in 32 bits.
+    // sum of weight x diff^2. Largest possible: 8 features x 255 (max weight)
+    // x 255^2 = 132.7 million, which fits in 32 bits. Weights are in quarters,
+    // so divide by 4 at the end (rounded) - with every weight at x1.0 this is
+    // the plain squared Euclidean distance.
     uint32_t sum = 0;
-    for (uint8_t f = 0; f < NUM_FINGERS; f++) {
+    for (uint8_t f = 0; f < NUM_FEATURES; f++) {
         int32_t d = (int32_t)a[f] - (int32_t)b[f];
-        sum += (uint32_t)(d * d);
+        sum += (uint32_t)weight_[f] * (uint32_t)(d * d);
     }
-    return sum;
+    return (sum + WEIGHT_ONE / 2) / WEIGHT_ONE;
 }
 
-void GestureClassifier::classify(const uint8_t fingers[NUM_FINGERS])
+void GestureClassifier::classify(const uint8_t features[NUM_FEATURES])
 {
     Match m = { NO_GESTURE, UINT32_MAX, NO_GESTURE, UINT32_MAX, NO_GESTURE };
 
     // Closest template overall.
     for (uint8_t i = 0; i < count_; i++) {
-        uint32_t d = squaredDistance(fingers, templates_[i].fingers);
+        uint32_t d = distance(features, templates_[i].features);
         if (d < m.bestDistance) {
             m.bestDistance = d;
             m.best         = templates_[i].letter;
@@ -65,7 +79,7 @@ void GestureClassifier::classify(const uint8_t fingers[NUM_FINGERS])
     for (uint8_t i = 0; i < count_; i++) {
         if (templates_[i].letter == m.best)
             continue;
-        uint32_t d = squaredDistance(fingers, templates_[i].fingers);
+        uint32_t d = distance(features, templates_[i].features);
         if (d < m.runnerUpDistance) {
             m.runnerUpDistance = d;
             m.runnerUp         = templates_[i].letter;
@@ -80,9 +94,9 @@ void GestureClassifier::classify(const uint8_t fingers[NUM_FINGERS])
     match_ = m;
 }
 
-bool GestureClassifier::update(const uint8_t fingers[NUM_FINGERS])
+bool GestureClassifier::update(const uint8_t features[NUM_FEATURES], bool allowConfirm)
 {
-    classify(fingers);
+    classify(features);
 
     // Stability: count how many updates in a row gave the same result.
     if (match_.accepted == candidate_) {
@@ -93,14 +107,18 @@ bool GestureClassifier::update(const uint8_t fingers[NUM_FINGERS])
         candidateCount_ = 1;
     }
 
-    if (candidateCount_ >= stableSamples_ && candidate_ != stable_) {
+    // The gate only holds back NEW letters; dropping back to "no gesture"
+    // is always allowed.
+    bool gateOpen = allowConfirm || candidate_ == NO_GESTURE;
+
+    if (candidateCount_ >= stableSamples_ && candidate_ != stable_ && gateOpen) {
         stable_ = candidate_;
         return true;
     }
     return false;
 }
 
-bool GestureClassifier::setTemplate(char letter, const uint8_t fingers[NUM_FINGERS])
+bool GestureClassifier::setTemplate(char letter, const uint8_t features[NUM_FEATURES])
 {
     uint8_t index = count_;
     for (uint8_t i = 0; i < count_; i++) {
@@ -113,8 +131,8 @@ bool GestureClassifier::setTemplate(char letter, const uint8_t fingers[NUM_FINGE
         return false;
 
     templates_[index].letter = letter;
-    for (uint8_t f = 0; f < NUM_FINGERS; f++)
-        templates_[index].fingers[f] = fingers[f];
+    for (uint8_t f = 0; f < NUM_FEATURES; f++)
+        templates_[index].features[f] = features[f];
     if (index == count_)
         count_++;
     return true;
@@ -122,14 +140,13 @@ bool GestureClassifier::setTemplate(char letter, const uint8_t fingers[NUM_FINGE
 
 void GestureClassifier::printTemplates() const
 {
-    printf("# Gesture templates (0 = extended, 255 = bent):\n");
-    printf("#   const GestureTemplate GESTURE_TEMPLATES[] = {\n");
-    printf("#       //       %-5s %-5s %-6s %-4s %-5s\n",
-           FINGER_NAMES[0], FINGER_NAMES[1], FINGER_NAMES[2], FINGER_NAMES[3], FINGER_NAMES[4]);
+    printf("# Gesture templates (fingers: 0 = extended, 255 = bent; gravity: 128 = 0 g):\n");
+    printf("#   inline constexpr GestureTemplate GESTURE_TEMPLATES[] = {\n");
+    printf("#       //       THUMB INDEX MIDDLE RING PINKY  GX   GY   GZ\n");
     for (uint8_t i = 0; i < count_; i++) {
-        const uint8_t *v = templates_[i].fingers;
-        printf("#       { '%c', { %3u,  %3u,  %3u,   %3u, %3u } },\n",
-               templates_[i].letter, v[0], v[1], v[2], v[3], v[4]);
+        const uint8_t *v = templates_[i].features;
+        printf("#       { '%c', { %3u,  %3u,  %3u,   %3u, %3u,  %3u, %3u, %3u } },\n",
+               templates_[i].letter, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
     }
     printf("#   };\n");
 }

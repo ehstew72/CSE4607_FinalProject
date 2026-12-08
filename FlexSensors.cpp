@@ -2,13 +2,22 @@
 #include "FlexSensors.h"
 
 #include <stdio.h>
-#include "pico/stdlib.h"
 
 static const char *const FINGER_NAMES[NUM_FINGERS] = { "THUMB", "INDEX", "MIDDLE", "RING", "PINKY" };
 
-static constexpr uint8_t  DEFAULT_FILTER_SHIFT  = 2;   // alpha = 1/4 -> ~40 ms time constant at 100 Hz
-static constexpr uint8_t  MAX_FILTER_SHIFT      = 6;
-static constexpr uint32_t CALIBRATION_SAMPLE_MS = 10;  // spacing between calibration samples
+static constexpr uint8_t DEFAULT_FILTER_SHIFT = 2;   // alpha = 1/4 -> ~40 ms time constant at 100 Hz
+static constexpr uint8_t MAX_FILTER_SHIFT     = 6;
+
+bool FlexSensors::isValidSpan(uint8_t straight, uint8_t bent)
+{
+    int32_t span = (int32_t)bent - (int32_t)straight;
+    return span <= -MIN_CALIBRATION_SPAN || span >= MIN_CALIBRATION_SPAN;
+}
+
+const char *FlexSensors::fingerName(uint8_t finger)
+{
+    return (finger < NUM_FINGERS) ? FINGER_NAMES[finger] : "?";
+}
 
 FlexSensors::FlexSensors(ADS7830 &adc, const uint8_t channels[NUM_FINGERS])
     : adc_(adc), filterShift_(DEFAULT_FILTER_SHIFT)
@@ -16,7 +25,7 @@ FlexSensors::FlexSensors(ADS7830 &adc, const uint8_t channels[NUM_FINGERS])
     for (uint8_t f = 0; f < NUM_FINGERS; f++) {
         channel_[f]     = channels[f];
         // Default "uncalibrated" range: the full ADC range, so normalised = raw.
-        // Replace with measured values via setCalibration() or captureStraight()/captureBent().
+        // Replace with measured values via setCalibration().
         calibration_[f] = { 0, 255 };
         raw_[f]         = 0;
         normalized_[f]  = 0;
@@ -87,12 +96,11 @@ uint8_t FlexSensors::normalize(uint8_t finger, uint8_t raw) const
     // If the sensor's reading goes DOWN when bent, bent < straight, so both the
     // numerator and the denominator are negative and the result is still
     // positive. That handles both wiring directions with one formula.
-    int32_t span = (int32_t)calibration_[finger].bent - (int32_t)calibration_[finger].straight;
-
     // Guard against divide-by-zero / unusable calibration.
-    if (span > -MIN_CALIBRATION_SPAN && span < MIN_CALIBRATION_SPAN)
+    if (!isValidSpan(calibration_[finger].straight, calibration_[finger].bent))
         return 0;
 
+    int32_t span  = (int32_t)calibration_[finger].bent - (int32_t)calibration_[finger].straight;
     int32_t value = 255 * ((int32_t)raw - (int32_t)calibration_[finger].straight) / span;
 
     // Readings past the calibration points (bent further than during
@@ -132,8 +140,7 @@ bool FlexSensors::setCalibration(uint8_t finger, uint8_t straight, uint8_t bent)
     if (finger >= NUM_FINGERS)
         return false;
 
-    int32_t span = (int32_t)bent - (int32_t)straight;
-    if (span > -MIN_CALIBRATION_SPAN && span < MIN_CALIBRATION_SPAN)
+    if (!isValidSpan(straight, bent))
         return false;
 
     calibration_[finger] = { straight, bent };
@@ -151,57 +158,7 @@ bool FlexSensors::isCalibrated(uint8_t finger) const
 {
     if (finger >= NUM_FINGERS)
         return false;
-    int32_t span = (int32_t)calibration_[finger].bent - (int32_t)calibration_[finger].straight;
-    return span <= -MIN_CALIBRATION_SPAN || span >= MIN_CALIBRATION_SPAN;
-}
-
-// Averages raw readings, or normalised readings if `normalized` is true.
-bool FlexSensors::averageAll(uint8_t averages[NUM_FINGERS], uint16_t samples, bool normalized)
-{
-    if (samples == 0)
-        return false;
-
-    // uint32_t sums: 255 x 65535 samples still fits easily.
-    uint32_t sum[NUM_FINGERS] = { 0 };
-    uint8_t  reading[NUM_FINGERS];
-
-    for (uint16_t s = 0; s < samples; s++) {
-        if (!readAllRaw(reading))
-            return false;
-        for (uint8_t f = 0; f < NUM_FINGERS; f++)
-            sum[f] += normalized ? normalize(f, reading[f]) : reading[f];
-        sleep_ms(CALIBRATION_SAMPLE_MS);   // spread samples out so they average real noise
-    }
-
-    // Rounded average: add half the divisor before dividing.
-    for (uint8_t f = 0; f < NUM_FINGERS; f++)
-        averages[f] = (uint8_t)((sum[f] + samples / 2) / samples);
-    return true;
-}
-
-bool FlexSensors::captureStraight(uint16_t samples)
-{
-    uint8_t average[NUM_FINGERS];
-    if (!averageAll(average, samples, false))
-        return false;
-    for (uint8_t f = 0; f < NUM_FINGERS; f++)
-        calibration_[f].straight = average[f];
-    return true;
-}
-
-bool FlexSensors::captureBent(uint16_t samples)
-{
-    uint8_t average[NUM_FINGERS];
-    if (!averageAll(average, samples, false))
-        return false;
-    for (uint8_t f = 0; f < NUM_FINGERS; f++)
-        calibration_[f].bent = average[f];
-    return true;
-}
-
-bool FlexSensors::captureNormalized(uint8_t averages[NUM_FINGERS], uint16_t samples)
-{
-    return averageAll(averages, samples, true);
+    return isValidSpan(calibration_[finger].straight, calibration_[finger].bent);
 }
 
 void FlexSensors::printCalibration() const
@@ -213,7 +170,7 @@ void FlexSensors::printCalibration() const
                calibration_[f].straight, calibration_[f].bent,
                isCalibrated(f) ? "" : "<-- INVALID: span too small, finger reads 0");
     }
-    printf("# Paste into main.cpp to hard-code:\n");
+    printf("# Paste into config.h to hard-code:\n");
     printf("#   const FlexCalibration FLEX_CALIBRATION[NUM_FINGERS] = {\n");
     for (uint8_t f = 0; f < NUM_FINGERS; f++)
         printf("#       { %3u, %3u },   // %s\n",

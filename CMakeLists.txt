@@ -35,7 +35,23 @@ pico_sdk_init()
 
 # Add executable. Default name is the project name, version 0.1
 
-add_executable(ADC_Test main.cpp ADS7830.cpp FlexSensors.cpp GestureClassifier.cpp)
+add_executable(ADC_Test
+        main.cpp
+        AppStateMachine.cpp
+        GestureClassifier.cpp
+        FlexSensors.cpp
+        ADS7830.cpp
+        Button.cpp
+        StatusLed.cpp
+        imu.c
+        bno08x.c
+        )
+
+# CEVA SH-2 library (plain C, unmodified) used by bno08x.c
+add_subdirectory(sh2)
+
+# Warnings for our own sources (the sh2 library target is not affected)
+target_compile_options(ADC_Test PRIVATE -Wall -Wextra)
 
 pico_set_program_name(ADC_Test "ADC_Test")
 pico_set_program_version(ADC_Test "0.1")
@@ -57,6 +73,7 @@ target_include_directories(ADC_Test PRIVATE
 target_link_libraries(ADC_Test 
         hardware_i2c
         pico_cyw43_arch_none
+        sh2
         )
 
 pico_add_extra_outputs(ADC_Test)
