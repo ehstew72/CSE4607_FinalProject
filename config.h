@@ -89,12 +89,14 @@ static const gesture_template_t GESTURE_TEMPLATES[] = {
 
 // Weights in quarters: 4 = x1.0, 2 = x0.5, 0 = ignore.
 #define GESTURE_FINGER_WEIGHT  4
-#define GESTURE_GRAVITY_WEIGHT 4   // orientation ON: each gravity axis counts like one finger
+#define GESTURE_GRAVITY_WEIGHT 8   // orientation ON, x2: each gravity axis counts like two fingers
+                                   // (V and H have nearly the same fingers; gravity separates them)
 
-// Weighted squared-distance threshold over 8 features (5 fingers + 3 gravity).
-// 32000 allows an average error of about 63 counts (25%) per feature:
-// sqrt(32000 / 8) = 63. Lower = stricter; re-tune from CSV data if needed.
-#define GESTURE_MAX_DISTANCE   32000
+// Weighted squared-distance threshold over 8 features (5 fingers + 3 gravity at x2,
+// so 5 + 3*2 = 11 "finger-equivalents"). 44000 allows an average error of about
+// 63 counts (25%) per feature: sqrt(44000 / 11) = 63. Lower = stricter.
+// (Was weight 4 / 32000; raised because V vs H was unreliable on the glove.)
+#define GESTURE_MAX_DISTANCE   44000
 // The runner-up letter must be at least this % as far as the best match (200 = 2x).
 #define GESTURE_MARGIN_PERCENT 200
 // Same result for this many ticks in a row before it counts (30 x 10 ms = 0.3 s).
