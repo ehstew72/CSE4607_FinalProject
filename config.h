@@ -55,12 +55,13 @@ inline constexpr uint16_t RECORD_WAIT_TICKS = 1000;  // 10 s to type the letter 
 // Flex calibration { straight, bent } per finger. {0, 255} = uncalibrated.
 // Calibrate with the CAL button (or 'c'), then press 'p' and paste here.
 // =============================================================================
+// Measured on the assembled glove (2026-12-08, 22k divider resistors).
 inline constexpr FlexCalibration FLEX_CALIBRATION[NUM_FINGERS] = {
-    { 109, 168 },   // THUMB
-    { 109, 168 },   // INDEX
-    { 109, 168 },   // MIDDLE
-    { 109, 168 },   // RING
-    { 109, 168 },   // PINKY
+    { 144, 170 },   // THUMB   (span 26)
+    { 150, 188 },   // INDEX   (span 38)
+    { 143, 182 },   // MIDDLE  (span 39)
+    { 159, 186 },   // RING    (span 27)
+    { 133, 192 },   // PINKY   (span 59)
 };
 
 // =============================================================================
