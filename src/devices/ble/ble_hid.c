@@ -175,9 +175,11 @@ static bool s_key_down;                // a key press was sent; its release goes
 static int s_dx, s_dy;                 // movement not sent yet
 static uint8_t s_click;                // buttons to click next
 static bool s_buttons_down;            // a click press was sent; its release goes next
+static uint8_t s_held;                 // buttons held down (ble_hid_mouse_hold), in every mouse report
+static bool s_held_changed;            // s_held changed and has not been sent yet
 
 static bool work_pending(void) {
-    return s_key_down || s_buttons_down || s_key_count || s_click || s_dx || s_dy;
+    return s_key_down || s_buttons_down || s_key_count || s_click || s_dx || s_dy || s_held_changed;
 }
 
 static void clear_queue(void) {
@@ -185,6 +187,8 @@ static void clear_queue(void) {
     s_key_down = s_buttons_down = false;
     s_click = 0;
     s_dx = s_dy = 0;
+    s_held = 0;
+    s_held_changed = false;
 }
 
 static void request_send(void) {
@@ -217,7 +221,7 @@ static void send_next(void) {
         send_keyboard(0, 0);
         s_key_down = false;
     } else if (s_buttons_down) {
-        send_mouse(0, 0, 0);
+        send_mouse(s_held, 0, 0);
         s_buttons_down = false;
     } else if (s_key_count) {
         hid_key_t k = s_keys[s_key_head];
@@ -225,12 +229,15 @@ static void send_next(void) {
         s_key_count--;
         send_keyboard(k.modifier, k.keycode);
         s_key_down = true;
+    } else if (s_held_changed) {         // press / release of a held button goes before clicks
+        send_mouse(s_held, take_movement(&s_dx), take_movement(&s_dy));
+        s_held_changed = false;
     } else if (s_click) {
-        send_mouse(s_click, take_movement(&s_dx), take_movement(&s_dy));
+        send_mouse(s_held | s_click, take_movement(&s_dx), take_movement(&s_dy));
         s_click = 0;
         s_buttons_down = true;
     } else if (s_dx || s_dy) {
-        send_mouse(0, take_movement(&s_dx), take_movement(&s_dy));
+        send_mouse(s_held, take_movement(&s_dx), take_movement(&s_dy));
     }
     if (work_pending()) request_send();
 }
@@ -346,6 +353,19 @@ bool ble_hid_mouse_click(uint8_t buttons) {
     bool ok = s_state == BLE_HID_READY;
     if (ok) {
         s_click |= buttons & (BLE_HID_BUTTON_LEFT | BLE_HID_BUTTON_RIGHT);
+        request_send();
+    }
+    unlock();
+    return ok;
+}
+
+bool ble_hid_mouse_hold(uint8_t buttons) {
+    lock();
+    bool ok = s_state == BLE_HID_READY;
+    buttons &= BLE_HID_BUTTON_LEFT | BLE_HID_BUTTON_RIGHT;
+    if (ok && buttons != s_held) {
+        s_held = buttons;
+        s_held_changed = true;
         request_send();
     }
     unlock();

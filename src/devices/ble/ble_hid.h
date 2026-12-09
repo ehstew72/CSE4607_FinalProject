@@ -52,4 +52,10 @@ bool ble_hid_mouse_move(int dx, int dy);
 // Returns false if not READY.
 bool ble_hid_mouse_click(uint8_t buttons);
 
+// Set which BLE_HID_BUTTON_* buttons are held down (0 = none). Held buttons
+// stay down in every mouse report until changed, so the computer sees a real
+// press ... release (drag works). Sent only when it changes.
+// Returns false if not READY.
+bool ble_hid_mouse_hold(uint8_t buttons);
+
 #endif
