@@ -2,7 +2,7 @@
 //
 //            MODE btn / 'm'                 MODE btn / 'm'
 //   ┌──────────────┐ ───────────► ┌──────────────┐
-//   │ ASL_KEYBOARD │              │    MOUSE     │  (placeholder: serial keys drive the BLE mouse)
+//   │ ASL_KEYBOARD │              │    MOUSE     │  (air mouse: point to move, bend fingers to click)
 //   └──────────────┘ ◄─────────── └──────────────┘
 //      │   ▲   │ 'r'                  │   ▲
 //      │   │   ▼                      │   │
@@ -77,6 +77,15 @@ typedef struct {
 
     // Flick keys (space / period / Enter / backspace), ASL mode only
     flick_detector_t flick;
+
+    // Air mouse (mouse mode)
+    float    mouse_frac_x, mouse_frac_y;      // fractions of a count not sent yet
+    int16_t  mouse_delay_x[MOUSE_DELAY_TICKS]; // movement waiting MOUSE_DELAY_TICKS
+    int16_t  mouse_delay_y[MOUSE_DELAY_TICKS];
+    uint8_t  mouse_delay_pos;
+    uint8_t  mouse_buttons;                   // BLE_HID_BUTTON_* held now
+    uint16_t mouse_freeze;                    // ticks the cursor stays frozen
+    bool     mouse_clutch;                    // clutch finger bent: cursor paused
 
     app_state_t state;
     app_state_t return_state;     // where CALIBRATING / RECORDING go back to

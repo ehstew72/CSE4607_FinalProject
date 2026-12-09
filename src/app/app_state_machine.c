@@ -2,6 +2,7 @@
 #include "app_state_machine.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include "pico/stdlib.h"
@@ -95,6 +96,12 @@ static void enter_state(app_t *app, app_state_t next)
         (app->state == STATE_ASL_KEYBOARD || app->state == STATE_MOUSE))
         app->return_state = app->state;
 
+    // Leaving mouse mode: let go of any button still held (no stuck drag).
+    if (app->state == STATE_MOUSE && next != STATE_MOUSE && app->mouse_buttons) {
+        app->mouse_buttons = 0;
+        ble_hid_mouse_hold(0);
+    }
+
     app->state       = next;
     app->phase_ticks = 0;
 
@@ -109,8 +116,17 @@ static void enter_state(app_t *app, app_state_t next)
         break;
 
     case STATE_MOUSE:
+        app->mouse_frac_x = app->mouse_frac_y = 0;
+        memset(app->mouse_delay_x, 0, sizeof(app->mouse_delay_x));
+        memset(app->mouse_delay_y, 0, sizeof(app->mouse_delay_y));
+        app->mouse_buttons = 0;
+        app->mouse_freeze  = 0;
+        app->mouse_clutch  = false;
         status_led_set_pattern(app->led, LED_MOUSE_ON, LED_MOUSE_OFF);
-        printf("# MODE: MOUSE (placeholder - test the Bluetooth mouse with i/j/k/l = move, [ / ] = click)\n");
+        printf("# MODE: MOUSE - point to move the cursor; bend %s = left button, %s = right button,\n"
+               "#   bend %s = clutch (cursor stays put). Test keys: i/j/k/l = move, [ / ] = click\n",
+               flex_finger_name(MOUSE_LEFT_FINGER), flex_finger_name(MOUSE_RIGHT_FINGER),
+               flex_finger_name(MOUSE_CLUTCH_FINGER));
         break;
 
     case STATE_CALIBRATING:
@@ -283,12 +299,80 @@ static void tick_asl(app_t *app, app_event_t ev, bool have_sample)
         type_letter(app, gesture_stable_letter(app->classifier));
 }
 
-// ---- Mouse (placeholder) ----------------------------------------------------
-static void tick_mouse(app_t *app, app_event_t ev)
+// ---- Mouse --------------------------------------------------------------------
+// Turning speed (deg/s) -> cursor counts for one tick: dead zone, then
+// acceleration, then gain. Keeps the leftover fraction in *frac so slow,
+// steady turns still move the cursor smoothly.
+static int16_t mouse_counts(float dps, float *frac)
+{
+    float mag = fabsf(dps) - MOUSE_DEADZONE_DPS;
+    if (mag <= 0) {
+        *frac = 0;                                   // still: drop leftovers, no creeping
+        return 0;
+    }
+    if (MOUSE_ACCEL_DPS > 0)
+        mag *= 1.0f + mag / MOUSE_ACCEL_DPS;
+    float counts = mag * MOUSE_COUNTS_PER_DEG * (TICK_PERIOD_US / 1e6f);
+    *frac += dps < 0 ? -counts : counts;
+    int16_t whole = (int16_t)*frac;                  // towards zero
+    *frac -= whole;
+    return whole;
+}
+
+// Button state of one finger with hysteresis: down above PRESS, up below RELEASE.
+static bool finger_button(const app_t *app, uint8_t finger, bool was_down)
+{
+    uint8_t bend = flex_get_filtered(app->flex, finger);
+    return was_down ? bend > MOUSE_RELEASE_BEND : bend >= MOUSE_PRESS_BEND;
+}
+
+static void tick_mouse(app_t *app, app_event_t ev, bool have_sample)
 {
     if (ev == EVENT_MODE_BUTTON) { enter_state(app, STATE_ASL_KEYBOARD); return; }
     if (ev == EVENT_CAL_BUTTON)  { enter_state(app, STATE_CALIBRATING);  return; }
-    // Cursor movement from the gyro goes here later.
+
+    // Buttons (only with a fresh flex sample).
+    if (have_sample) {
+        uint8_t b = 0;
+        if (finger_button(app, MOUSE_LEFT_FINGER,  app->mouse_buttons & BLE_HID_BUTTON_LEFT))
+            b |= BLE_HID_BUTTON_LEFT;
+        if (finger_button(app, MOUSE_RIGHT_FINGER, app->mouse_buttons & BLE_HID_BUTTON_RIGHT))
+            b |= BLE_HID_BUTTON_RIGHT;
+        if (b != app->mouse_buttons) {
+            // Press or release: drop the waiting movement (the nudge from
+            // bending the finger) and hold the cursor still for a moment.
+            memset(app->mouse_delay_x, 0, sizeof(app->mouse_delay_x));
+            memset(app->mouse_delay_y, 0, sizeof(app->mouse_delay_y));
+            app->mouse_frac_x = app->mouse_frac_y = 0;
+            app->mouse_freeze = MOUSE_CLICK_FREEZE_TICKS;
+            printf("# MOUSE buttons: left %s, right %s\n",
+                   (b & BLE_HID_BUTTON_LEFT) ? "DOWN" : "up", (b & BLE_HID_BUTTON_RIGHT) ? "DOWN" : "up");
+            app->mouse_buttons = b;
+        }
+        app->mouse_clutch = flex_get_filtered(app->flex, MOUSE_CLUTCH_FINGER) >= MOUSE_CLUTCH_BEND;
+    }
+    ble_hid_mouse_hold(app->mouse_buttons);   // sends only on change; retries until connected
+
+    // Movement for this tick (zero while frozen or clutched).
+    int16_t dx = 0, dy = 0;
+    if (app->mouse_freeze > 0) {
+        app->mouse_freeze--;
+        app->mouse_frac_x = app->mouse_frac_y = 0;
+    } else if (!app->mouse_clutch) {
+        dx = mouse_counts(app->imu->point_right_dps, &app->mouse_frac_x);
+        dy = mouse_counts(app->imu->point_up_dps,    &app->mouse_frac_y);
+        if (!MOUSE_INVERT_Y)
+            dy = (int16_t)-dy;                       // screen y grows downward
+    }
+
+    // Send the movement from MOUSE_DELAY_TICKS ago, queue this tick's.
+    uint8_t i = app->mouse_delay_pos;
+    int16_t out_x = app->mouse_delay_x[i], out_y = app->mouse_delay_y[i];
+    app->mouse_delay_x[i] = dx;
+    app->mouse_delay_y[i] = dy;
+    app->mouse_delay_pos  = (uint8_t)((i + 1) % MOUSE_DELAY_TICKS);
+    if (out_x || out_y)
+        ble_hid_mouse_move(out_x, out_y);
 }
 
 // ---- Calibration -------------------------------------------------------------
@@ -446,7 +530,8 @@ static void print_help(void)
     printf("# Keys: m = mode, c = calibrate, r = record letter (ASL), t = templates,\n");
     printf("#       p = calibration, x = clear text, o = text/CSV, s = pause stream,\n");
     printf("#       z = zero IMU heading, h = this help\n");
-    printf("# Mouse mode only (Bluetooth mouse test): i/j/k/l = up/left/down/right, [ / ] = left/right click\n");
+    printf("# Mouse mode: point to move; bend index = left, middle = right, pinky = clutch.\n");
+    printf("#   Test keys: i/j/k/l = up/left/down/right, [ / ] = left/right click\n");
     printf("# ASL line: finger raw/norm/filt | best dist  runner-up dist -> accepted [stable] | IMU [OPEN]\n");
     printf("# Flick keys (ASL, hand OPEN): back of hand = '.', palm side = Enter,\n");
     printf("#   thumb side = Backspace, pinky side = space\n");
@@ -502,11 +587,13 @@ static void print_asl_line(const app_t *app)
 static void print_mouse_line(const app_t *app)
 {
     const flex_sensors_t *flex = app->flex;
-    const float RAD2DEG = 57.29578f;
     const imu_data_t *imu = app->imu;
-    printf("MOUSE  gyro %6.1f %6.1f %6.1f deg/s  palm %-7s fingers %-7s %s  flex filt %3u %3u %3u %3u %3u\n",
-           imu->gyro.x * RAD2DEG, imu->gyro.y * RAD2DEG, imu->gyro.z * RAD2DEG,
-           dir_name(imu->pose.palm), dir_name(imu->pose.fingers), imu->still ? "still " : "MOVING",
+    printf("MOUSE  point right %+6.1f up %+6.1f deg/s  %s%s%s%s  palm %-7s fingers %-7s  flex filt %3u %3u %3u %3u %3u\n",
+           imu->point_right_dps, imu->point_up_dps,
+           (app->mouse_buttons & BLE_HID_BUTTON_LEFT) ? "L" : "-",
+           (app->mouse_buttons & BLE_HID_BUTTON_RIGHT) ? "R" : "-",
+           app->mouse_clutch ? " CLUTCH" : "", app->mouse_freeze ? " FREEZE" : "",
+           dir_name(imu->pose.palm), dir_name(imu->pose.fingers),
            flex_get_filtered(flex, THUMB), flex_get_filtered(flex, INDEX), flex_get_filtered(flex, MIDDLE),
            flex_get_filtered(flex, RING), flex_get_filtered(flex, PINKY));
 }
@@ -569,7 +656,7 @@ void app_tick(app_t *app, app_event_t ev)
 
     switch (app->state) {
     case STATE_ASL_KEYBOARD: tick_asl(app, ev, have_sample);         break;
-    case STATE_MOUSE:        tick_mouse(app, ev);                    break;
+    case STATE_MOUSE:        tick_mouse(app, ev, have_sample);       break;
     case STATE_CALIBRATING:  tick_calibration(app, ev, have_sample); break;
     case STATE_RECORDING:    tick_recording(app, ev, have_sample);   break;
     }
@@ -753,8 +840,10 @@ static void update_display(app_t *app)
         snprintf(m.title, sizeof(m.title), "MOUSE");
         snprintf(m.status, sizeof(m.status), "%s", imu_status);
         snprintf(m.big, sizeof(m.big), "MOUSE MODE");
-        snprintf(m.sub,  sizeof(m.sub),  "palm:    %s", dir_name(app->imu->pose.palm));
-        snprintf(m.sub2, sizeof(m.sub2), "fingers: %s", dir_name(app->imu->pose.fingers));
+        snprintf(m.sub,  sizeof(m.sub),  "left %s  right %s",
+                 (app->mouse_buttons & BLE_HID_BUTTON_LEFT) ? "DOWN" : "up",
+                 (app->mouse_buttons & BLE_HID_BUTTON_RIGHT) ? "DOWN" : "up");
+        snprintf(m.sub2, sizeof(m.sub2), "%s", app->mouse_clutch ? "CLUTCH (paused)" : "point to move");
         break;
 
     case STATE_CALIBRATING:

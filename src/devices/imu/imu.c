@@ -212,8 +212,22 @@ static void update_tip_swing(imu_data_t *d) {
     d->tip_thumb_dps =  (v[0] * t[0] + v[1] * t[1] + v[2] * t[2]) * RAD2DEG;
 }
 
+// Pointer turn rates in the room frame (fills d->point_right_dps / point_up_dps).
+// Right/left = rotation about the room's vertical (turning a laser pointer
+// sideways); up/down = how fast the fingertips rise or fall
+// (room gyro x room finger direction, vertical part).
+static void update_pointer(imu_data_t *d) {
+    const float w_s[3] = { d->gyro.x, d->gyro.y, d->gyro.z };
+    float w[3], f[3];
+    to_room(&d->quat, w_s, w);
+    to_room(&d->quat, k_finger_axis, f);
+    d->point_right_dps = -w[2] * RAD2DEG;                       // +z rotation = turning left
+    d->point_up_dps    = (w[0] * f[1] - w[1] * f[0]) * RAD2DEG;  // z part of w x f
+}
+
 static void update_pose_and_stillness(imu_data_t *d) {
     update_tip_swing(d);
+    update_pointer(d);
 
     static imu_pose_t candidate;        // pose waiting to be accepted
     static uint32_t candidate_since;    // when it first appeared (ms)

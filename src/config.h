@@ -137,6 +137,33 @@ static const gesture_template_t GESTURE_TEMPLATES[] = {
 //                                                      THUMB INDEX MIDDLE RING PINKY
 static const uint8_t FLICK_OPEN_MAX[NUM_FINGERS] = {   140,  110,   110,  150,  110 };
 
+// =============================================================================
+// Air mouse (mouse mode): point the hand like a laser pointer - turning it
+// left/right/up/down moves the cursor. Only the turning SPEED is used (gyro),
+// so there is no fixed "center": use the clutch to re-center your arm.
+// Rolling the wrist does not move the cursor (room frame, see imu.h).
+// =============================================================================
+#define MOUSE_COUNTS_PER_DEG    12.0f   // cursor counts per degree turned (speed)
+#define MOUSE_DEADZONE_DPS      4.0f    // turning slower than this = no movement (hides hand tremor)
+#define MOUSE_ACCEL_DPS         120.0f  // faster turns move further: x2 at this speed (0 = off)
+#define MOUSE_INVERT_Y          false   // true = tilting up moves the cursor down
+
+// Buttons: bending a finger presses, straightening releases (hold = drag).
+// Two thresholds (hysteresis) so a finger near the edge doesn't chatter.
+#define MOUSE_LEFT_FINGER       INDEX
+#define MOUSE_RIGHT_FINGER      MIDDLE
+#define MOUSE_PRESS_BEND        150     // filtered bend (0..255) at which a button goes down
+#define MOUSE_RELEASE_BEND      90      // ...and back up
+// Clutch: while this finger is bent, the cursor stays put (re-center your arm).
+#define MOUSE_CLUTCH_FINGER     PINKY
+#define MOUSE_CLUTCH_BEND       150
+// Bending a finger nudges the hand, which would move the cursor off what you
+// click. So movement is sent MOUSE_DELAY_TICKS late, and a press or release
+// throws away the movement still waiting (the nudge) and freezes the cursor
+// for MOUSE_CLICK_FREEZE_TICKS. 10 ms ticks.
+#define MOUSE_DELAY_TICKS        8      // 80 ms
+#define MOUSE_CLICK_FREEZE_TICKS 15     // 150 ms
+
 // Longest typed text kept for the serial "keyboard" line.
 #define TYPED_TEXT_MAX         64
 

@@ -69,6 +69,12 @@ typedef struct {
     float tip_back_dps;          // + = toward the back of the hand (up, palm down), - = palm side
     float tip_thumb_dps;         // + = toward the thumb side, - = pinky side
 
+    // How fast the direction the fingers point turns, deg/s, in the ROOM
+    // (gravity-aligned, so rolling the wrist does not move it). Like aiming a
+    // laser pointer. Used for the air mouse.
+    float point_right_dps;       // + = turning right, - = left (rotation about the vertical)
+    float point_up_dps;          // + = tilting up, - = down (fingertips rising / falling)
+
     // ADDED: worked out by imu_update() (see the ADDED section in imu.c)
     imu_pose_t pose;             // smoothed: only changes after a new pose holds POSE_HOLD_MS (imu.c)
     bool still;                  // hand has barely rotated for STILL_MS (imu.c).

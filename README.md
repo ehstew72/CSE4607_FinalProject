@@ -1,8 +1,8 @@
 # ASL Glove (CSE4607 Final Project)
 
-Firmware for a sign-language glove on a **Raspberry Pi Pico 2 W**, written in **C**. (An earlier C++ version of the same firmware is kept on the `cpp-version` branch / `cpp-final` tag for reference.) Five flex sensors (through an ADS7830 ADC) and a BNO085 IMU read the hand; the glove recognizes ASL letters and types them on a computer as a **Bluetooth keyboard**, and also shows them over USB serial and on a small OLED screen. A second mode (air mouse) is planned.
+Firmware for a sign-language glove on a **Raspberry Pi Pico 2 W**, written in **C**. (An earlier C++ version of the same firmware is kept on the `cpp-version` branch / `cpp-final` tag for reference.) Five flex sensors (through an ADS7830 ADC) and a BNO085 IMU read the hand; the glove recognizes ASL letters and types them on a computer as a **Bluetooth keyboard**, and also shows them over USB serial and on a small OLED screen. A second mode turns the glove into a Bluetooth **air mouse**.
 
-**Current state:** ASL keyboard mode recognizes L, V, W, H, O and T (with IMU orientation) and types them over Bluetooth; quick wrist flicks with an open hand type space, period, Enter and Backspace; calibration, mode switching, letter recording and the OLED work. Mouse mode is a placeholder: the Bluetooth mouse works, but for now it is driven from serial keys, not the hand.
+**Current state:** ASL keyboard mode recognizes L, V, W, H, O and T (with IMU orientation) and types them over Bluetooth; quick wrist flicks with an open hand type space, period, Enter and Backspace; calibration, mode switching, letter recording and the OLED work. Mouse mode is an air mouse: point to move the cursor, bend the index (left) or middle (right) finger to click or drag, bend the pinky to pause the cursor.
 
 ## Hardware
 
@@ -36,7 +36,7 @@ The glove advertises as **ASL Glove**. Pair it from the computer's Bluetooth set
 
 - Serial shows `# BLE: advertising / connected, pairing / ready`; the OLED shows `BT` top right once ready (`--` before).
 - Each recognized letter is typed once, in lowercase. `# KEY:` lines end with `(BLE: sent)` or why it was not sent.
-- Mouse mode (`m` or the MODE button), serial keys only: `i` `j` `k` `l` move the cursor up / left / down / right, `[` / `]` click left / right.
+- Mouse mode (`m` or the MODE button): point to move; index = left button, middle = right button (hold = drag), pinky = clutch. Serial test keys: `i` `j` `k` `l` move, `[` / `]` click.
 
 ## IMU required
 
