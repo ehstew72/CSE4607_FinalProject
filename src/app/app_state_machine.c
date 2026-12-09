@@ -77,6 +77,8 @@ void app_begin(app_t *app)
     gesture_set_weight(app->classifier, FEAT_GRAV_X, GESTURE_GRAVITY_WEIGHT);
     gesture_set_weight(app->classifier, FEAT_GRAV_Y, GESTURE_GRAVITY_WEIGHT);
     gesture_set_weight(app->classifier, FEAT_GRAV_Z, GESTURE_GRAVITY_WEIGHT);
+    flick_setup(&app->flick, FLICK_MIN_DPS, FLICK_END_DPS, FLICK_DOMINANCE_PERCENT,
+                FLICK_MAX_TICKS, FLICK_COOLDOWN_TICKS);
 
     print_help();
     enter_state(app, STATE_ASL_KEYBOARD);
@@ -99,6 +101,7 @@ static void enter_state(app_t *app, app_state_t next)
     switch (next) {
     case STATE_ASL_KEYBOARD:
         gesture_reset(app->classifier);
+        flick_reset(&app->flick);
         status_led_set_pattern(app->led, LED_ASL_ON, LED_ASL_OFF);
         printf("# MODE: ASL KEYBOARD\n");
         if (app->csv_output)
@@ -173,6 +176,71 @@ static void type_letter(app_t *app, char letter)
     printf("# KEY: %c    text: %s    (BLE: %s)\n", letter, app->typed, ble_result(sent));
 }
 
+// A flick key: space / period / Enter / backspace (see config.h FLICK_KEY_*).
+// Edits the typed-text line the same way the computer's text box changes.
+static void type_flick_key(app_t *app, char key)
+{
+    const char *name = (key == ' ')  ? "SPACE"
+                     : (key == '\n') ? "ENTER"
+                     : (key == '\b') ? "BACKSPACE"
+                     : (key == '.')  ? "PERIOD" : "?";
+
+    if (key == '\b') {
+        if (app->typed_len > 0)
+            app->typed[--app->typed_len] = '\0';
+    } else if (key == '\n') {
+        app->typed_len = 0;                  // Enter: the line is sent, start a new one
+        app->typed[0]  = '\0';
+    } else {
+        if (app->typed_len >= TYPED_TEXT_MAX)
+            app->typed_len = 0;
+        app->typed[app->typed_len++] = key;
+        app->typed[app->typed_len]   = '\0';
+    }
+
+    bool sent = ble_hid_type(key);
+    printf("# KEY: %s    text: %s    (BLE: %s)\n", name, app->typed, ble_result(sent));
+}
+
+// Open hand = every finger at or under its FLICK_OPEN_MAX bend (config.h).
+static bool hand_is_open(const app_t *app)
+{
+    for (uint8_t f = 0; f < NUM_FINGERS; f++)
+        if (flex_get_filtered(app->flex, f) > FLICK_OPEN_MAX[f])
+            return false;
+    return true;
+}
+
+// Run the flick detector for one tick; type the key if a flick counted.
+static void check_flick(app_t *app)
+{
+    flick_event_t ev;
+    if (!flick_update(&app->flick, app->imu->tip_back_dps, app->imu->tip_thumb_dps,
+                      hand_is_open(app), &ev))
+        return;
+
+    // One line per burst (accepted or not), for tuning config.h.
+    printf("# FLICK %-5s peak back %+5.0f thumb %+5.0f deg/s, %u ticks -> %s",
+           flick_dir_name(ev.dir), ev.peak_back_dps, ev.peak_thumb_dps, ev.ticks,
+           flick_result_name(ev.result));
+    if (ev.result == FLICK_REJECT_NOT_OPEN) {   // show which fingers were too bent
+        static const char *const LABEL[NUM_FINGERS] = { "T", "I", "M", "R", "P" };
+        printf(" (now:");
+        for (uint8_t f = 0; f < NUM_FINGERS; f++)
+            printf(" %s %u/%u", LABEL[f], flex_get_filtered(app->flex, f), FLICK_OPEN_MAX[f]);
+        printf(")");
+    }
+    printf("\n");
+
+    if (ev.result != FLICK_ACCEPTED)
+        return;
+    static const char KEYS[] = {
+        [FLICK_BACK] = FLICK_KEY_BACK, [FLICK_PALM] = FLICK_KEY_PALM,
+        [FLICK_THUMB] = FLICK_KEY_THUMB, [FLICK_PINKY] = FLICK_KEY_PINKY,
+    };
+    type_flick_key(app, KEYS[ev.dir]);
+}
+
 // Shared countdown: returns true when finished.
 static bool countdown(app_t *app)
 {
@@ -202,6 +270,9 @@ static void tick_asl(app_t *app, app_event_t ev, bool have_sample)
     if (ev == EVENT_CAL_BUTTON)  { enter_state(app, STATE_CALIBRATING); return; }
     if (!have_sample)
         return;
+
+    if (FLICK_KEYS_ENABLED)
+        check_flick(app);
 
     uint8_t features[NUM_FEATURES];
     build_features(app, features);
@@ -376,7 +447,9 @@ static void print_help(void)
     printf("#       p = calibration, x = clear text, o = text/CSV, s = pause stream,\n");
     printf("#       z = zero IMU heading, h = this help\n");
     printf("# Mouse mode only (Bluetooth mouse test): i/j/k/l = up/left/down/right, [ / ] = left/right click\n");
-    printf("# ASL line: finger raw/norm/filt | best dist  runner-up dist -> accepted [stable] | IMU\n");
+    printf("# ASL line: finger raw/norm/filt | best dist  runner-up dist -> accepted [stable] | IMU [OPEN]\n");
+    printf("# Flick keys (ASL, hand OPEN): back of hand = '.', palm side = Enter,\n");
+    printf("#   thumb side = Backspace, pinky side = space\n");
     printf("# ---------------------------------------------------------------\n");
 }
 
@@ -421,8 +494,9 @@ static void print_asl_line(const app_t *app)
            (unsigned long)(m->runner_up_distance == UINT32_MAX ? 0 : m->runner_up_distance),
            letter_or_dash(m->accepted), letter_or_dash(gesture_stable_letter(app->classifier)));
 
-    printf(" | g %3u %3u %3u %s\n", features[FEAT_GRAV_X], features[FEAT_GRAV_Y],
-           features[FEAT_GRAV_Z], app->imu->still ? "still" : "MOVING");
+    printf(" | g %3u %3u %3u %s%s\n", features[FEAT_GRAV_X], features[FEAT_GRAV_Y],
+           features[FEAT_GRAV_Z], app->imu->still ? "still" : "MOVING",
+           hand_is_open(app) ? " OPEN" : "");
 }
 
 static void print_mouse_line(const app_t *app)

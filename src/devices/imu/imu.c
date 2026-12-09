@@ -199,7 +199,22 @@ static imu_pose_t raw_pose(imu_data_t *d) {
 #define STILL_MS      50     // hand must stay still this long before d->still is true
 #define STILL_DEG_S   20.0f   // "still" = rotating slower than this, deg/s
 
+// Fingertip swing speed in the hand frame (fills d->tip_back_dps / tip_thumb_dps).
+// Fingertip velocity = gyro x finger axis (all in the sensor frame), then split
+// along "back of hand" (= -palm axis) and "thumb side" (= finger x palm; for a
+// right hand, palm down, fingers away, that points left, where the thumb is).
+static void update_tip_swing(imu_data_t *d) {
+    const float *f = k_finger_axis, *p = k_palm_axis;
+    float w[3] = { d->gyro.x, d->gyro.y, d->gyro.z };
+    float v[3] = { w[1] * f[2] - w[2] * f[1], w[2] * f[0] - w[0] * f[2], w[0] * f[1] - w[1] * f[0] };
+    float t[3] = { f[1] * p[2] - f[2] * p[1], f[2] * p[0] - f[0] * p[2], f[0] * p[1] - f[1] * p[0] };
+    d->tip_back_dps  = -(v[0] * p[0] + v[1] * p[1] + v[2] * p[2]) * RAD2DEG;
+    d->tip_thumb_dps =  (v[0] * t[0] + v[1] * t[1] + v[2] * t[2]) * RAD2DEG;
+}
+
 static void update_pose_and_stillness(imu_data_t *d) {
+    update_tip_swing(d);
+
     static imu_pose_t candidate;        // pose waiting to be accepted
     static uint32_t candidate_since;    // when it first appeared (ms)
     static uint32_t last_moving;        // last time the hand was rotating (ms)

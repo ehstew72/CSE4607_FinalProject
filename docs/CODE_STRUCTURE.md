@@ -6,7 +6,7 @@
 
 ## Overview
 
-The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL keyboard over Bluetooth**: it reads five flex sensors and a BNO085 IMU, recognizes the letters L, V, W, H, O and T, and types each recognized letter on the paired computer as a Bluetooth LE keyboard. It also shows the letters over USB serial and on a small OLED screen.
+The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL keyboard over Bluetooth**: it reads five flex sensors and a BNO085 IMU, recognizes the letters L, V, W, H, O and T, and types each recognized letter on the paired computer as a Bluetooth LE keyboard. Quick wrist flicks with an open hand type space, period, Enter and Backspace. It also shows the letters over USB serial and on a small OLED screen.
 
 | Feature | Status |
 | --- | --- |
@@ -14,6 +14,7 @@ The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL k
 | Calibration (button or serial key), returns to the mode it came from | Working |
 | Mode switching between ASL and mouse | Working |
 | Letter templates recorded from the glove at runtime | Working |
+| Flick keys: space, period, Enter, Backspace (wrist flick with an open hand) | Working |
 | OLED display: mode, calibration steps, candidate letter, typed text | Working |
 | IMU orientation in letter recognition | On: every template includes gravity (weight 8 = ×2) |
 | Mouse mode | Placeholder: shows palm and finger direction; serial keys drive the Bluetooth mouse for testing |
@@ -37,14 +38,15 @@ Each file has one job, and files are grouped by device: `src/devices/flex`, `imu
 
 | File | Layer | What it does | Edit it when you want to… |
 | --- | --- | --- | --- |
-| `src/config.h` | Settings | Pins, timing, display settings, flex calibration, letter templates, recognition thresholds | Paste in a calibration or letter, move a pin, tune recognition or the display |
+| `src/config.h` | Settings | Pins, timing, display settings, flex calibration, letter templates, recognition thresholds, flick keys | Paste in a calibration or letter, move a pin, tune recognition or the display |
 | `src/main.c` | Start-up | Sets up USB, the LED chip, Bluetooth, the I2C bus (with a device scan), buttons, sensors and the OLED, then runs the main loop | Add a new device to start-up |
 | `src/app/app_state_machine.h/.c` | App | The modes: ASL keyboard, mouse, calibration, recording, plus the IMU-lost pause. Sends letters and test mouse input over Bluetooth. Serial keys, printed output, and what the OLED should show | Change what a mode does, add a mode or a key |
 | `src/devices/ble/`: `ble_hid.h/.c`, `glove_gatt.gatt`, `btstack_config.h` | Output | Bluetooth LE keyboard + mouse (HID over GATT): `ble_hid_type()`, `ble_hid_mouse_move()`, `ble_hid_mouse_click()`. Built from BTstack's HOG demos (from Alex's repo) | Rarely; to send new keys or change the BLE name |
 | `src/devices/oled/glove_display.h/.c` | App | The OLED screens for each mode, calibration steps and result banners; redraws only when something changes | Change what the screen shows |
 | `src/recognition/gesture_classifier.h/.c` | Recognition | Distance to every template, closest letter, thresholds, stability check | Change how letters are matched |
+| `src/recognition/flick_detector.h/.c` | Recognition | Finds quick wrist flicks in the fingertip swing speed and says which way (back of hand, palm, thumb, pinky side) | Change how a flick is detected |
 | `src/devices/flex/flex_sensors.h/.c` | Sensors | Reads 5 fingers, normalizes to 0–255 with the calibration, low-pass filters | Change filtering or normalization |
-| `src/devices/imu/`: `imu.h/.c`, `imu_config.h` | Sensors | Reads the IMU: orientation, gravity, gyro, hand pose, "still" flag, and `imu_alive()` (IMU still sending?) (from Alex's repo) | Turn IMU reports on or off, tune stillness or the lost-IMU timeout |
+| `src/devices/imu/`: `imu.h/.c`, `imu_config.h` | Sensors | Reads the IMU: orientation, gravity, gyro, hand pose, "still" flag, fingertip swing speed in the hand's frame (for flicks), and `imu_alive()` (IMU still sending?) (from Alex's repo) | Turn IMU reports on or off, tune stillness or the lost-IMU timeout |
 | `src/devices/flex/ads7830.h/.c` | Driver | Talks to the ADC chip over I2C, one channel at a time | Rarely; only for ADC changes |
 | `src/devices/imu/`: `bno08x.h/.c`, `sh2/` | Driver | Talks to the BNO085 over I2C using CEVA's SH-2 library (unmodified, plain C) | Rarely |
 | `src/devices/oled/`: `ssd1306.h/.c`, `font5x7.h` | Driver | Talks to the OLED over I2C, one 128-byte page per loop pass; 5×7 pixel font | Rarely; only for a different display |
@@ -61,6 +63,7 @@ In ASL mode, every 10 ms tick runs the same loop as the hand-drawn ASL mode diag
 - **Thresholds:** the closest distance must be at most 44000 (5 fingers + 3 gravity values at ×2), and the runner-up letter at least 2× farther away.
 - **Stable + still:** the same letter must win 30 ticks in a row (0.3 s) while the IMU reports the hand is still.
 - **Typed once:** holding a letter types it once (one Bluetooth key press, lowercase); relax or change letters to type again.
+- **Flick keys:** in the same tick, before the letter check, the flick detector looks at the fingertip swing speed. A flick that counts types its key at once (see [Flick keys](#flick-keys)). Letters need a still hand and flicks need a fast one, so the two don't get in each other's way.
 
 The IMU is read continuously in between ticks, so its newest values are always ready when the tick needs them.
 
@@ -100,6 +103,8 @@ After `r`, the next letter typed is the letter being recorded, so `r` then `c` r
 ```
 T 105/  0/  0 I 98/  0/  0 ... | L    475  V  93850 -> L [L] | g 130 128 250 still
 # KEY: L    text: LVW
+# FLICK pinky peak back   +40 thumb  -420 deg/s, 9 ticks -> accepted
+# KEY: SPACE    text: LVW 
 ```
 
 - **T, I, M, R, P** — thumb, index, middle, ring, pinky as raw / normalized / filtered (normalized and filtered: 0 = straight, 255 = bent).
@@ -107,12 +112,28 @@ T 105/  0/  0 I 98/  0/  0 ... | L    475  V  93850 -> L [L] | g 130 128 250 sti
 - **V 93850** — the closest different letter, used to catch ambiguous poses.
 - **-> L** — this sample passed both checks; `-` means rejected.
 - **[L]** — the stable letter: held 0.3 s while still. This is what gets typed.
-- **g 130 128 250** — gravity direction from the IMU (128 = 0 g); **still / MOVING** — whether the hand is still enough to confirm a letter.
-- **# KEY: L** — a letter was typed; **text:** is everything typed so far; **(BLE: sent)** or why it was not sent (e.g. Bluetooth not connected).
+- **g 130 128 250** — gravity direction from the IMU (128 = 0 g); **still / MOVING** — whether the hand is still enough to confirm a letter; **OPEN** — the hand counts as open, so a flick would type a key.
+- **# FLICK** — one fast wrist movement: its direction, peak fingertip speeds (deg/s), length in ticks, and whether it counted (`accepted`, `hand not open` with each finger's bend vs. its limit, `no clear direction`, `too long`).
+- **# KEY: L** — a letter (or SPACE / PERIOD / ENTER / BACKSPACE) was typed; **text:** is everything typed so far; **(BLE: sent)** or why it was not sent (e.g. Bluetooth not connected).
 
 Other `#` lines: `# BLE: ...` whenever the Bluetooth state changes, `# BLE mouse: ...` after a mouse test key, and `# IMU stopped responding - glove PAUSED ...` every 5 s while paused.
 
 A distance is a squared error, so it grows fast: one finger fully wrong adds 65,025. The average error per finger is the square root of (distance ÷ 5).
+
+### Flick keys
+
+In ASL keyboard mode, a quick flick of the wrist with the hand **open** types one key. Directions are relative to the hand, named as if the palm faces down:
+
+| Flick the fingertips toward… | Key | Typed text line |
+| --- | --- | --- |
+| Back of the hand (up) | Period `.` | adds `.` |
+| Palm side (down) | Enter | cleared (line sent) |
+| Thumb side | Backspace | last character removed |
+| Pinky side | Space | adds a space |
+
+- **Open hand:** every finger's filtered bend must be at or under its `FLICK_OPEN_MAX` limit when the flick starts. The limits are loose (thumb 140, ring 150, others 110 out of 255) so a finger that isn't perfectly straight still counts. None of the letter templates pass this check.
+- **Speed, not position:** the gyro's rotation is turned into how fast the fingertips swing (`ω × finger axis`) and split into back/palm and thumb/pinky parts (`tip_back_dps`, `tip_thumb_dps` in `imu.c`). Twisting the forearm adds nothing, and moving the whole arm without rotating the wrist barely registers.
+- **One flick:** starts above 300 deg/s, ends when the swing slows under 120 deg/s (the turning point), and must be over within 0.3 s. The fastest moment decides the direction, which must be 1.5× stronger than the other axis. Then 0.4 s is ignored so the swing back doesn't type the opposite key.
 
 ### LED patterns
 
@@ -174,6 +195,12 @@ Orientation is on: every template includes gravity, `GESTURE_GRAVITY_WEIGHT = 8`
 | `GESTURE_GRAVITY_WEIGHT` | 8 (on, ×2) | Orientation letters get confused | Small wrist angles cause rejections |
 | `GESTURE_REQUIRE_STILL` | true | — | Set false to ignore the IMU stillness check |
 
+| `FLICK_MIN_DPS` | 300 deg/s | Flicks trigger by accident | Flicks are missed |
+| `FLICK_DOMINANCE_PERCENT` | 150 | Flicks go the wrong way | Many `no clear direction` |
+| `FLICK_COOLDOWN_TICKS` | 40 (0.4 s) | One flick types two keys | Fast repeated flicks are missed |
+| `FLICK_OPEN_MAX` (per finger) | 140 110 110 150 110 | Many `hand not open` (raise that finger) | Flicks fire from non-open hands |
+| `FLICK_KEYS_ENABLED` | true | — | Set false to turn flick keys off |
+
 The most reliable way to set the threshold: switch to CSV (`o`), sign each letter several times and also relax or move between letters, then plot `best_dist` and put the threshold in the gap between the two groups.
 
 ## Wiring reference
@@ -216,15 +243,16 @@ The next milestone is real per-letter templates recorded on the finished glove; 
 - Calibration and recorded letters are lost on reset until pasted into `config.h`. Saving them to the Pico's flash would remove that step.
 - Five flex sensors cannot separate letters that differ only by thumb position (A, S, E, M, N, T) or finger spread (U, V, R).
 - Letters with motion (J, Z) need a gyro-based motion check that is not written yet.
-- The closest pair of recorded letters is L–T (they differ mostly in thumb and index); watch for mix-ups there.
+- The closest pair of recorded letters is V–W (they differ only in the ring finger); W must be recorded with the ring finger fully straight.
+- Flex sensors must be anchored at the knuckle end only, with the tip free to slide in a sleeve; a sensor held at both ends bows when the finger straightens and its calibration span shrinks.
 - The IMU stillness timing (`STILL_MS` in `imu.c`) is 50 ms; raise it if letters confirm while the hand is still settling.
 - A lost IMU pauses the glove until reset; there is no reconnect by design.
 
 **Next steps, in order**
 
 1. Test L, V, W, H, O, T on the glove; tune `GESTURE_MAX_DISTANCE` and the gravity weight from CSV data.
-2. Add the remaining orientation letters G, K, P, Q.
+2. Add the letters with clear finger patterns (B, C, D, F, I, K, U, Y), then the orientation letters G, P, Q.
 3. Add J and Z with a motion check on top of I and D.
-4. Mouse mode: cursor movement from the gyro, clicks from finger bends (`ble_hid_mouse_move()` / `ble_hid_mouse_click()` are ready; the serial test keys show how).
+4. Mouse mode (in progress on branch `mouse-mode`): cursor movement from the gyro, clicks from finger bends (`ble_hid_mouse_move()` / `ble_hid_mouse_click()` are ready; the serial test keys show how).
 
-**Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. `cpp-final` (branch `cpp-version`) = last C++ version; after that `main` is plain C · `ble-v1` = Bluetooth LE keyboard + mouse merged (IMU required). To go back, run `git checkout <tag> -- .` in the project folder. The original C prototype (`legacyC_V1/`) was removed from `main` but is still in every tag up to `ble-v1` (`git checkout ble-v1 -- legacyC_V1`).
+**Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. `cpp-final` (branch `cpp-version`) = last C++ version; after that `main` is plain C · `ble-v1` = Bluetooth LE keyboard + mouse merged (IMU required) · `flick-keys-v1` = space / period / Enter / Backspace from wrist flicks. To go back, run `git checkout <tag> -- .` in the project folder. The original C prototype (`legacyC_V1/`) was removed from `main` but is still in every tag up to `ble-v1` (`git checkout ble-v1 -- legacyC_V1`).

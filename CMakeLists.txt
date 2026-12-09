@@ -51,6 +51,7 @@ add_executable(ADC_Test
         ${SRC}/main.c
         ${SRC}/app/app_state_machine.c
         ${SRC}/recognition/gesture_classifier.c
+        ${SRC}/recognition/flick_detector.c
         ${SRC}/devices/flex/ads7830.c
         ${SRC}/devices/flex/flex_sensors.c
         ${SRC}/devices/imu/imu.c
