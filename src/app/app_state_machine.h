@@ -21,6 +21,8 @@
 // calibration.
 //
 // Letters typed in ASL mode go to the computer over Bluetooth (ble_hid.h).
+// In ASL mode a quick wrist flick with the hand open types space / period /
+// Enter / backspace (flick_detector.h, settings in config.h).
 //
 // The IMU is required: if it stops sending (imu_alive() false), the app is
 // PAUSED - no state runs, nothing is sent - until the glove is reset.
@@ -33,6 +35,7 @@
 #include "ads7830.h"
 #include "flex_sensors.h"
 #include "gesture_classifier.h"
+#include "flick_detector.h"
 #include "status_led.h"
 #include "glove_display.h"
 #include "imu.h"
@@ -71,6 +74,9 @@ typedef struct {
     status_led_t         *led;
     glove_display_t      *display;
     imu_data_t           *imu;
+
+    // Flick keys (space / period / Enter / backspace), ASL mode only
+    flick_detector_t flick;
 
     app_state_t state;
     app_state_t return_state;     // where CALIBRATING / RECORDING go back to

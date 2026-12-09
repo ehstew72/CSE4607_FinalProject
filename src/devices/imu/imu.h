@@ -63,6 +63,12 @@ typedef struct {
     // see how close a sign sits to a zone edge (+-0.8 = POSE_MIN_COS).
     imu_vec3_t finger_dir, palm_dir;
 
+    // How fast the fingertips swing, deg/s, from the gyro, in the HAND's own
+    // frame (so it works whichever way the hand points). Twisting the forearm
+    // (rotation along the fingers) does not count. Used for flick keys.
+    float tip_back_dps;          // + = toward the back of the hand (up, palm down), - = palm side
+    float tip_thumb_dps;         // + = toward the thumb side, - = pinky side
+
     // ADDED: worked out by imu_update() (see the ADDED section in imu.c)
     imu_pose_t pose;             // smoothed: only changes after a new pose holds POSE_HOLD_MS (imu.c)
     bool still;                  // hand has barely rotated for STILL_MS (imu.c).

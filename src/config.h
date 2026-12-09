@@ -59,13 +59,14 @@ static const uint8_t FINGER_CHANNELS[NUM_FINGERS] = {   4,    3,     2,    1,   
 // Flex calibration { straight, bent } per finger. {0, 255} = uncalibrated.
 // Calibrate with the CAL button (or 'c'), then press 'p' and paste here.
 // =============================================================================
-// Measured on the assembled glove (2026-12-08, 22k divider resistors).
+// Measured on the assembled glove (2026-12-08; 47k divider resistors, 69k on the ring), re-calibrated
+// on the imu-experiment branch after repositioning the sensors (base anchored, tip free).
 static const flex_calibration_t FLEX_CALIBRATION[NUM_FINGERS] = {
-    { 144, 170 },   // THUMB   (span 26)
-    { 150, 188 },   // INDEX   (span 38)
-    { 143, 182 },   // MIDDLE  (span 39)
-    { 159, 186 },   // RING    (span 27)
-    { 133, 192 },   // PINKY   (span 59)
+    { 102, 142 },   // THUMB   (span 40)
+    { 127, 150 },   // INDEX   (span 23)
+    { 110, 149 },   // MIDDLE  (span 39)
+    { 112, 148 },   // RING    (span 36)
+    { 110, 162 },   // PINKY   (span 52)
 };
 
 // =============================================================================
@@ -81,12 +82,12 @@ static const flex_calibration_t FLEX_CALIBRATION[NUM_FINGERS] = {
 // V-W / V-H (H is V turned sideways - gravity tells them apart).
 static const gesture_template_t GESTURE_TEMPLATES[] = {
     //       THUMB INDEX MIDDLE RING PINKY   GX   GY   GZ
-    { 'L', {    0,   89,   239,  255,  242,   21, 152, 191 } },
-    { 'V', {  180,   46,     0,  222,  182,   26, 146, 199 } },
-    { 'W', {  160,    0,     0,   71,  229,   43, 150, 218 } },
-    { 'H', {  218,   46,     0,  141,  168,   89,  15, 169 } },
-    { 'O', {   39,  154,   137,  103,   96,    9, 131, 169 } },
-    { 'T', {   91,  195,   208,  226,  246,   34, 169, 201 } },
+    { 'L', {   63,    0,   246,  212,  235,   13,  78, 148 } },
+    { 'V', {  108,    0,     2,  177,  220,   11,  88, 157 } },
+    { 'W', {  101,    0,     0,  134,  220,   10,  88, 155 } },
+    { 'H', {  140,    0,     0,  162,  205,  103,   7, 161 } },
+    { 'O', {   70,   55,   137,   93,  127,    3, 102, 133 } },
+    { 'T', {  172,  177,   215,  212,  255,    1, 130, 118 } },
 };
 
 // Weights in quarters: 4 = x1.0, 2 = x0.5, 0 = ignore.
@@ -105,6 +106,36 @@ static const gesture_template_t GESTURE_TEMPLATES[] = {
 #define GESTURE_STABLE_TICKS   30
 // Only confirm a new letter while the IMU says the hand is still.
 #define GESTURE_REQUIRE_STILL  true
+
+// =============================================================================
+// Flick keys (ASL keyboard mode): a quick wrist flick with the hand OPEN types
+// one key. Directions are relative to the hand, named as if the palm faces down:
+//   BACK  = fingertips flick toward the back of the hand (up)
+//   PALM  = toward the palm side (down)
+//   THUMB = toward the thumb side (left, right hand)
+//   PINKY = toward the pinky side (right, right hand)
+// Twisting the forearm does not count. Each burst prints a "# FLICK" line with
+// its peak speeds - use those to tune the numbers below.
+// =============================================================================
+#define FLICK_KEYS_ENABLED      true
+#define FLICK_KEY_BACK          '.'    // period
+#define FLICK_KEY_PALM          '\n'   // Enter
+#define FLICK_KEY_THUMB         '\b'   // Backspace
+#define FLICK_KEY_PINKY         ' '    // space
+
+#define FLICK_MIN_DPS           300.0f   // fingertip swing faster than this starts a flick (deg/s)
+#define FLICK_END_DPS           120.0f   // ...and it ends when the swing slows under this
+#define FLICK_DOMINANCE_PERCENT 150      // main direction must be 1.5x the other, else ignored
+#define FLICK_MAX_TICKS         30       // flick must be over within 0.3 s (else it's arm movement)
+#define FLICK_COOLDOWN_TICKS    40       // ignore 0.4 s after a flick (the swing back)
+
+// "Open hand": every finger's filtered bend (0 = straight, 255 = bent) must be
+// at or under its limit when the flick starts. Loose on purpose so a finger
+// that isn't perfectly straight, or a buckling sensor, still counts as open.
+// Ring and thumb are looser (ring sensor buckles; thumb rests a little bent).
+// None of the current letters (L V W H O T) pass this check.
+//                                                      THUMB INDEX MIDDLE RING PINKY
+static const uint8_t FLICK_OPEN_MAX[NUM_FINGERS] = {   140,  110,   110,  150,  110 };
 
 // Longest typed text kept for the serial "keyboard" line.
 #define TYPED_TEXT_MAX         64

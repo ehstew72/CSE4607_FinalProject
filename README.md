@@ -2,7 +2,7 @@
 
 Firmware for a sign-language glove on a **Raspberry Pi Pico 2 W**, written in **C**. (An earlier C++ version of the same firmware is kept on the `cpp-version` branch / `cpp-final` tag for reference.) Five flex sensors (through an ADS7830 ADC) and a BNO085 IMU read the hand; the glove recognizes ASL letters and types them on a computer as a **Bluetooth keyboard**, and also shows them over USB serial and on a small OLED screen. A second mode (air mouse) is planned.
 
-**Current state:** ASL keyboard mode recognizes L, V, W, H, O and T (with IMU orientation) and types them over Bluetooth; calibration, mode switching, letter recording and the OLED work. Mouse mode is a placeholder: the Bluetooth mouse works, but for now it is driven from serial keys, not the hand.
+**Current state:** ASL keyboard mode recognizes L, V, W, H, O and T (with IMU orientation) and types them over Bluetooth; quick wrist flicks with an open hand type space, period, Enter and Backspace; calibration, mode switching, letter recording and the OLED work. Mouse mode is a placeholder: the Bluetooth mouse works, but for now it is driven from serial keys, not the hand.
 
 ## Hardware
 
@@ -25,7 +25,8 @@ Open the folder in VS Code with the **Raspberry Pi Pico** extension (Pico SDK 2.
 2. Calibrate: press CAL (or type `c`), hold fingers straight, then make a fist.
 3. Pair the glove (below) and click into a text box on the computer.
 4. Sign L, V or W and hold it for about 0.3 s: `l` is typed on the computer, and it appears as `# KEY: L` and on the OLED.
-5. Add a letter: type `r`, then the letter, and hold the pose. Paste the printed line into `config.h` to keep it.
+5. Flick keys: with the hand open, flick the fingertips toward the pinky side (space), thumb side (Backspace), back of the hand (period) or palm side (Enter).
+6. Add a letter: type `r`, then the letter, and hold the pose. Paste the printed line into `config.h` to keep it.
 
 Type `h` for all serial keys.
 
@@ -53,7 +54,7 @@ src/
 ├── main.c                 start-up + main loop
 ├── config.h               every pin, threshold, calibration value and letter template
 ├── app/                   app_state_machine: modes, serial keys, output
-├── recognition/           gesture_classifier: distance, thresholds, stability (no hardware)
+├── recognition/           gesture_classifier (distance, thresholds, stability), flick_detector (wrist flicks) - no hardware
 └── devices/
     ├── flex/              ads7830 (ADC driver), flex_sensors (calibrate, normalize, filter)
     ├── imu/               bno08x (driver), imu (pose, gravity, still), imu_config.h, sh2/ (CEVA library)
