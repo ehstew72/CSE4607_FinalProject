@@ -103,7 +103,7 @@ static const uint8_t k_hid_descriptor[] = {
     0x81, 0x00,        //   Input (Data, Array)                up to 6 keys held
     0xc0,              // End Collection
 
-    // ---- Mouse, report id 2: [buttons (2 bits + 6 padding), dx, dy] ----
+    // ---- Mouse, report id 2: [buttons (2 bits + 6 padding), dx, dy, wheel] ----
     0x05, 0x01,        // Usage Page (Generic Desktop)
     0x09, 0x02,        // Usage (Mouse)
     0xa1, 0x01,        // Collection (Application)
@@ -131,6 +131,12 @@ static const uint8_t k_hid_descriptor[] = {
     0x75, 0x08,        //     Report Size (8)
     0x95, 0x02,        //     Report Count (2)
     0x81, 0x06,        //     Input (Data, Variable, Relative)  dx, dy
+    0x09, 0x38,        //     Usage (Wheel)
+    0x15, 0x81,        //     Logical Minimum (-127)
+    0x25, 0x7f,        //     Logical Maximum (127)
+    0x75, 0x08,        //     Report Size (8)
+    0x95, 0x01,        //     Report Count (1)
+    0x81, 0x06,        //     Input (Data, Variable, Relative)  wheel (+ = scroll up)
     0xc0,              //   End Collection
     0xc0,              // End Collection
 };
@@ -173,20 +179,21 @@ static unsigned s_key_head, s_key_count;
 static bool s_key_down;                // a key press was sent; its release goes next
 
 static int s_dx, s_dy;                 // movement not sent yet
+static int s_wheel;                    // scroll not sent yet (+ = up)
 static uint8_t s_click;                // buttons to click next
 static bool s_buttons_down;            // a click press was sent; its release goes next
 static uint8_t s_held;                 // buttons held down (ble_hid_mouse_hold), in every mouse report
 static bool s_held_changed;            // s_held changed and has not been sent yet
 
 static bool work_pending(void) {
-    return s_key_down || s_buttons_down || s_key_count || s_click || s_dx || s_dy || s_held_changed;
+    return s_key_down || s_buttons_down || s_key_count || s_click || s_dx || s_dy || s_wheel || s_held_changed;
 }
 
 static void clear_queue(void) {
     s_key_head = s_key_count = 0;
     s_key_down = s_buttons_down = false;
     s_click = 0;
-    s_dx = s_dy = 0;
+    s_dx = s_dy = s_wheel = 0;
     s_held = 0;
     s_held_changed = false;
 }
@@ -210,7 +217,7 @@ static void send_keyboard(uint8_t modifier, uint8_t keycode) {
 }
 
 static void send_mouse(uint8_t buttons, int8_t dx, int8_t dy) {
-    uint8_t report[3] = { buttons, (uint8_t)dx, (uint8_t)dy };
+    uint8_t report[4] = { buttons, (uint8_t)dx, (uint8_t)dy, (uint8_t)take_movement(&s_wheel) };
     hids_device_send_input_report_for_id(s_con, REPORT_ID_MOUSE, report, sizeof report);
 }
 
@@ -236,8 +243,8 @@ static void send_next(void) {
         send_mouse(s_held | s_click, take_movement(&s_dx), take_movement(&s_dy));
         s_click = 0;
         s_buttons_down = true;
-    } else if (s_dx || s_dy) {
-        send_mouse(s_held, take_movement(&s_dx), take_movement(&s_dy));
+    } else if (s_dx || s_dy || s_wheel) {
+        send_mouse(s_held, take_movement(&s_dx), take_movement(&s_dy));   // wheel goes along
     }
     if (work_pending()) request_send();
 }
@@ -342,6 +349,17 @@ bool ble_hid_mouse_move(int dx, int dy) {
     if (ok) {
         s_dx += dx;
         s_dy += dy;
+        request_send();
+    }
+    unlock();
+    return ok;
+}
+
+bool ble_hid_mouse_scroll(int wheel) {
+    lock();
+    bool ok = s_state == BLE_HID_READY;
+    if (ok && wheel) {
+        s_wheel += wheel;
         request_send();
     }
     unlock();

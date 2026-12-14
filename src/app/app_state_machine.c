@@ -60,6 +60,7 @@ void app_setup(app_t *app, ads7830_t *adc, flex_sensors_t *flex, gesture_classif
     app->led        = led;
     app->display    = display;
     app->imu        = imu;
+    app->mouse_gain = MOUSE_COUNTS_PER_DEG;   // + / - keys change it
 
     app->state         = STATE_ASL_KEYBOARD;
     app->return_state  = STATE_ASL_KEYBOARD;
@@ -122,11 +123,14 @@ static void enter_state(app_t *app, app_state_t next)
         app->mouse_buttons = 0;
         app->mouse_freeze  = 0;
         app->mouse_clutch  = false;
+        app->mouse_scroll  = false;
+        app->mouse_scroll_frac = 0;
         status_led_set_pattern(app->led, LED_MOUSE_ON, LED_MOUSE_OFF);
         printf("# MODE: MOUSE - point to move the cursor; bend %s = left button, %s = right button,\n"
-               "#   bend %s = clutch (cursor stays put). Test keys: i/j/k/l = move, [ / ] = click\n",
+               "#   bend %s = clutch (cursor stays put), bend %s + tilt up/down = scroll.\n"
+               "#   + / - = cursor speed. Test keys: i/j/k/l = move, [ / ] = click\n",
                flex_finger_name(MOUSE_LEFT_FINGER), flex_finger_name(MOUSE_RIGHT_FINGER),
-               flex_finger_name(MOUSE_CLUTCH_FINGER));
+               flex_finger_name(MOUSE_CLUTCH_FINGER), flex_finger_name(MOUSE_SCROLL_FINGER));
         break;
 
     case STATE_CALIBRATING:
@@ -300,19 +304,19 @@ static void tick_asl(app_t *app, app_event_t ev, bool have_sample)
 }
 
 // ---- Mouse --------------------------------------------------------------------
-// Turning speed (deg/s) -> cursor counts for one tick: dead zone, then
-// acceleration, then gain. Keeps the leftover fraction in *frac so slow,
+// Turning speed (deg/s) -> counts for one tick: dead zone, then
+// acceleration (0 = off), then gain (counts per degree). Keeps the leftover fraction in *frac so slow,
 // steady turns still move the cursor smoothly.
-static int16_t mouse_counts(float dps, float *frac)
+static int16_t rate_to_counts(float dps, float deadzone, float accel, float gain, float *frac)
 {
-    float mag = fabsf(dps) - MOUSE_DEADZONE_DPS;
+    float mag = fabsf(dps) - deadzone;
     if (mag <= 0) {
         *frac = 0;                                   // still: drop leftovers, no creeping
         return 0;
     }
-    if (MOUSE_ACCEL_DPS > 0)
-        mag *= 1.0f + mag / MOUSE_ACCEL_DPS;
-    float counts = mag * MOUSE_COUNTS_PER_DEG * (TICK_PERIOD_US / 1e6f);
+    if (accel > 0)
+        mag *= 1.0f + mag / accel;
+    float counts = mag * gain * (TICK_PERIOD_US / 1e6f);
     *frac += dps < 0 ? -counts : counts;
     int16_t whole = (int16_t)*frac;                  // towards zero
     *frac -= whole;
@@ -324,6 +328,17 @@ static bool finger_button(const app_t *app, uint8_t finger, bool was_down)
 {
     uint8_t bend = flex_get_filtered(app->flex, finger);
     return was_down ? bend > MOUSE_RELEASE_BEND : bend >= MOUSE_PRESS_BEND;
+}
+
+// Drop the movement still waiting in the delay buffer and hold the cursor
+// still for a moment (bending a finger nudges the hand).
+static void mouse_drop_and_freeze(app_t *app)
+{
+    memset(app->mouse_delay_x, 0, sizeof(app->mouse_delay_x));
+    memset(app->mouse_delay_y, 0, sizeof(app->mouse_delay_y));
+    app->mouse_frac_x = app->mouse_frac_y = 0;
+    app->mouse_scroll_frac = 0;
+    app->mouse_freeze = MOUSE_CLICK_FREEZE_TICKS;
 }
 
 static void tick_mouse(app_t *app, app_event_t ev, bool have_sample)
@@ -339,28 +354,45 @@ static void tick_mouse(app_t *app, app_event_t ev, bool have_sample)
         if (finger_button(app, MOUSE_RIGHT_FINGER, app->mouse_buttons & BLE_HID_BUTTON_RIGHT))
             b |= BLE_HID_BUTTON_RIGHT;
         if (b != app->mouse_buttons) {
-            // Press or release: drop the waiting movement (the nudge from
-            // bending the finger) and hold the cursor still for a moment.
-            memset(app->mouse_delay_x, 0, sizeof(app->mouse_delay_x));
-            memset(app->mouse_delay_y, 0, sizeof(app->mouse_delay_y));
-            app->mouse_frac_x = app->mouse_frac_y = 0;
-            app->mouse_freeze = MOUSE_CLICK_FREEZE_TICKS;
+            // Press or release: drop the nudge from bending the finger.
+            mouse_drop_and_freeze(app);
             printf("# MOUSE buttons: left %s, right %s\n",
                    (b & BLE_HID_BUTTON_LEFT) ? "DOWN" : "up", (b & BLE_HID_BUTTON_RIGHT) ? "DOWN" : "up");
             app->mouse_buttons = b;
         }
         app->mouse_clutch = flex_get_filtered(app->flex, MOUSE_CLUTCH_FINGER) >= MOUSE_CLUTCH_BEND;
+
+        uint8_t sb = flex_get_filtered(app->flex, MOUSE_SCROLL_FINGER);
+        bool scroll = app->mouse_scroll ? sb > MOUSE_SCROLL_RELEASE_BEND
+                                        : sb >= MOUSE_SCROLL_PRESS_BEND;
+        if (scroll != app->mouse_scroll) {
+            mouse_drop_and_freeze(app);
+            printf("# MOUSE scroll %s\n", scroll ? "ON (tilt up/down to scroll)" : "off");
+            app->mouse_scroll = scroll;
+        }
     }
     ble_hid_mouse_hold(app->mouse_buttons);   // sends only on change; retries until connected
 
-    // Movement for this tick (zero while frozen or clutched).
+    // Movement for this tick (zero while frozen, clutched or scrolling).
     int16_t dx = 0, dy = 0;
     if (app->mouse_freeze > 0) {
         app->mouse_freeze--;
         app->mouse_frac_x = app->mouse_frac_y = 0;
-    } else if (!app->mouse_clutch) {
-        dx = mouse_counts(app->imu->point_right_dps, &app->mouse_frac_x);
-        dy = mouse_counts(app->imu->point_up_dps,    &app->mouse_frac_y);
+        app->mouse_scroll_frac = 0;
+    } else if (app->mouse_clutch) {
+        // paused
+    } else if (app->mouse_scroll) {
+        int16_t steps = rate_to_counts(app->imu->point_up_dps, MOUSE_SCROLL_DEADZONE_DPS, 0,
+                                       MOUSE_SCROLL_STEPS_PER_DEG, &app->mouse_scroll_frac);
+        if (MOUSE_SCROLL_INVERT)
+            steps = (int16_t)-steps;
+        if (steps)
+            ble_hid_mouse_scroll(steps);             // tilt up = wheel up
+    } else {
+        dx = rate_to_counts(app->imu->point_right_dps, MOUSE_DEADZONE_DPS, MOUSE_ACCEL_DPS,
+                            app->mouse_gain, &app->mouse_frac_x);
+        dy = rate_to_counts(app->imu->point_up_dps,    MOUSE_DEADZONE_DPS, MOUSE_ACCEL_DPS,
+                            app->mouse_gain, &app->mouse_frac_y);
         if (!MOUSE_INVERT_Y)
             dy = (int16_t)-dy;                       // screen y grows downward
     }
@@ -530,7 +562,8 @@ static void print_help(void)
     printf("# Keys: m = mode, c = calibrate, r = record letter (ASL), t = templates,\n");
     printf("#       p = calibration, x = clear text, o = text/CSV, s = pause stream,\n");
     printf("#       z = zero IMU heading, h = this help\n");
-    printf("# Mouse mode: point to move; bend index = left, middle = right, pinky = clutch.\n");
+    printf("# Mouse mode: point to move; bend index = left, middle = right, pinky = clutch,\n");
+    printf("#   thumb = scroll (tilt up/down). + / - = cursor speed.\n");
     printf("#   Test keys: i/j/k/l = up/left/down/right, [ / ] = left/right click\n");
     printf("# ASL line: finger raw/norm/filt | best dist  runner-up dist -> accepted [stable] | IMU [OPEN]\n");
     printf("# Flick keys (ASL, hand OPEN): back of hand = '.', palm side = Enter,\n");
@@ -588,11 +621,12 @@ static void print_mouse_line(const app_t *app)
 {
     const flex_sensors_t *flex = app->flex;
     const imu_data_t *imu = app->imu;
-    printf("MOUSE  point right %+6.1f up %+6.1f deg/s  %s%s%s%s  palm %-7s fingers %-7s  flex filt %3u %3u %3u %3u %3u\n",
+    printf("MOUSE  point right %+6.1f up %+6.1f deg/s  %s%s%s%s%s  speed %.1f  palm %-7s fingers %-7s  flex filt %3u %3u %3u %3u %3u\n",
            imu->point_right_dps, imu->point_up_dps,
            (app->mouse_buttons & BLE_HID_BUTTON_LEFT) ? "L" : "-",
            (app->mouse_buttons & BLE_HID_BUTTON_RIGHT) ? "R" : "-",
-           app->mouse_clutch ? " CLUTCH" : "", app->mouse_freeze ? " FREEZE" : "",
+           app->mouse_clutch ? " CLUTCH" : "", app->mouse_scroll ? " SCROLL" : "",
+           app->mouse_freeze ? " FREEZE" : "", (double)app->mouse_gain,
            dir_name(imu->pose.palm), dir_name(imu->pose.fingers),
            flex_get_filtered(flex, THUMB), flex_get_filtered(flex, INDEX), flex_get_filtered(flex, MIDDLE),
            flex_get_filtered(flex, RING), flex_get_filtered(flex, PINKY));
@@ -699,6 +733,16 @@ void app_handle_key(app_t *app, int key)
         case 'l': dx =  MOUSE_TEST_STEP;           break;
         case '[': click = BLE_HID_BUTTON_LEFT;     break;
         case ']': click = BLE_HID_BUTTON_RIGHT;    break;
+        case '+': case '=': case '-': case '_': {
+            float g = (key == '+' || key == '=') ? app->mouse_gain * MOUSE_GAIN_STEP
+                                                 : app->mouse_gain / MOUSE_GAIN_STEP;
+            if (g < MOUSE_GAIN_MIN) g = MOUSE_GAIN_MIN;
+            if (g > MOUSE_GAIN_MAX) g = MOUSE_GAIN_MAX;
+            app->mouse_gain = g;
+            printf("# MOUSE speed: %.1f counts/deg (startup %.1f; set MOUSE_COUNTS_PER_DEG to keep it)\n",
+                   (double)g, (double)MOUSE_COUNTS_PER_DEG);
+            return;
+        }
         default: break;
         }
         if (dx || dy || click) {
@@ -843,7 +887,8 @@ static void update_display(app_t *app)
         snprintf(m.sub,  sizeof(m.sub),  "left %s  right %s",
                  (app->mouse_buttons & BLE_HID_BUTTON_LEFT) ? "DOWN" : "up",
                  (app->mouse_buttons & BLE_HID_BUTTON_RIGHT) ? "DOWN" : "up");
-        snprintf(m.sub2, sizeof(m.sub2), "%s", app->mouse_clutch ? "CLUTCH (paused)" : "point to move");
+        snprintf(m.sub2, sizeof(m.sub2), "%s", app->mouse_clutch ? "CLUTCH (paused)" :
+                 app->mouse_scroll ? "SCROLL: tilt" : "point to move");
         break;
 
     case STATE_CALIBRATING:
