@@ -86,6 +86,9 @@ typedef struct {
     uint8_t  mouse_buttons;                   // BLE_HID_BUTTON_* held now
     uint16_t mouse_freeze;                    // ticks the cursor stays frozen
     bool     mouse_clutch;                    // clutch finger bent: cursor paused
+    bool     mouse_scroll;                    // scroll finger bent: tilt scrolls
+    float    mouse_scroll_frac;               // fraction of a wheel step not sent yet
+    float    mouse_gain;                      // cursor counts per degree (+/- keys)
 
     app_state_t state;
     app_state_t return_state;     // where CALIBRATING / RECORDING go back to

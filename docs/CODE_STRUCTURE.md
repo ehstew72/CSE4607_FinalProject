@@ -6,7 +6,7 @@
 
 ## Overview
 
-The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL keyboard over Bluetooth**: it reads five flex sensors and a BNO085 IMU, recognizes the letters L, V, W, H, O and T, and types each recognized letter on the paired computer as a Bluetooth LE keyboard. Quick wrist flicks with an open hand type space, period, Enter and Backspace. In mouse mode the glove is a Bluetooth **air mouse**: point to move the cursor, bend fingers to click. It also shows the letters over USB serial and on a small OLED screen.
+The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL keyboard over Bluetooth**: it reads five flex sensors and a BNO085 IMU, recognizes 21 letters (A, B, C, D, E, F, G, H, I, K, L, O, P, Q, R, S, T, V, W, X and Y), and types each recognized letter on the paired computer as a Bluetooth LE keyboard. Quick wrist flicks with an open hand type space, period, Enter and Backspace. In mouse mode the glove is a Bluetooth **air mouse**: point to move the cursor, bend fingers to click, bend the thumb and tilt to scroll. It also shows the letters over USB serial and on a small OLED screen.
 
 | Feature | Status |
 | --- | --- |
@@ -17,7 +17,7 @@ The glove firmware runs on a Raspberry Pi Pico 2 W and works today as an **ASL k
 | Flick keys: space, period, Enter, Backspace (wrist flick with an open hand) | Working |
 | OLED display: mode, calibration steps, candidate letter, typed text | Working |
 | IMU orientation in letter recognition | On: every template includes gravity (weight 8 = ×2) |
-| Mouse mode (air mouse: point to move, index = left button, middle = right, pinky = clutch) | Working |
+| Mouse mode (air mouse: point to move, index = left button, middle = right, pinky = clutch, thumb + tilt = scroll, `+` / `-` = speed) | Working |
 | Bluetooth LE keyboard + mouse ("ASL Glove") | Working |
 
 The IMU is **required**. At start-up the glove waits until it answers, like the ADC. If it stops sending for 0.5 s while running, the glove pauses (no letters, no Bluetooth input) until it is reset; there is no automatic reconnect. The OLED is optional: without it the glove runs on serial output alone. Every value you are likely to tune is in `config.h`.
@@ -41,7 +41,7 @@ Each file has one job, and files are grouped by device: `src/devices/flex`, `imu
 | `src/config.h` | Settings | Pins, timing, display settings, flex calibration, letter templates, recognition thresholds, flick keys | Paste in a calibration or letter, move a pin, tune recognition or the display |
 | `src/main.c` | Start-up | Sets up USB, the LED chip, Bluetooth, the I2C bus (with a device scan), buttons, sensors and the OLED, then runs the main loop | Add a new device to start-up |
 | `src/app/app_state_machine.h/.c` | App | The modes: ASL keyboard, mouse, calibration, recording, plus the IMU-lost pause. Sends letters and test mouse input over Bluetooth. Serial keys, printed output, and what the OLED should show | Change what a mode does, add a mode or a key |
-| `src/devices/ble/`: `ble_hid.h/.c`, `glove_gatt.gatt`, `btstack_config.h` | Output | Bluetooth LE keyboard + mouse (HID over GATT): `ble_hid_type()`, `ble_hid_mouse_move()`, `ble_hid_mouse_click()`, `ble_hid_mouse_hold()` (buttons held down, for drag). Built from BTstack's HOG demos (from Alex's repo) | Rarely; to send new keys or change the BLE name |
+| `src/devices/ble/`: `ble_hid.h/.c`, `glove_gatt.gatt`, `btstack_config.h` | Output | Bluetooth LE keyboard + mouse (HID over GATT): `ble_hid_type()`, `ble_hid_mouse_move()`, `ble_hid_mouse_click()`, `ble_hid_mouse_hold()` (buttons held down, for drag), `ble_hid_mouse_scroll()` (wheel). Built from BTstack's HOG demos (from Alex's repo) | Rarely; to send new keys or change the BLE name |
 | `src/devices/oled/glove_display.h/.c` | App | The OLED screens for each mode, calibration steps and result banners; redraws only when something changes | Change what the screen shows |
 | `src/recognition/gesture_classifier.h/.c` | Recognition | Distance to every template, closest letter, thresholds, stability check | Change how letters are matched |
 | `src/recognition/flick_detector.h/.c` | Recognition | Finds quick wrist flicks in the fingertip swing speed and says which way (back of hand, palm, thumb, pinky side) | Change how a flick is detected |
@@ -94,6 +94,7 @@ Open a serial monitor on the Pico's USB port. Lines starting with `#` are messag
 | `z` | Zero the IMU heading (palm/finger direction) | Any |
 | `i` `j` `k` `l` | Bluetooth mouse test: move up / left / down / right (`MOUSE_TEST_STEP` counts) | Mouse |
 | `[` / `]` | Bluetooth mouse test: left / right click | Mouse |
+| `+` / `-` (also `=` / `_`) | Cursor speed ×1.25 / ÷1.25 (2–60 counts per degree, until reset) | Mouse |
 | `h` or `?` | Print the help | Any (also while paused) |
 
 After `r`, the next letter typed is the letter being recorded, so `r` then `c` records the letter C.
@@ -145,12 +146,15 @@ Press MODE (or `m`) and point the hand at the screen like a laser pointer.
 | Left button | Bend the index finger; straighten to release. Hold it bent to drag; two quick bends = double click (the computer decides) |
 | Right button | Bend the middle finger |
 | Clutch (cursor stays put) | Bend the pinky, move the hand back to a comfortable spot, straighten |
+| Scroll | Bend the thumb (cursor stays put), tilt the hand up to scroll up, down to scroll down; straighten to stop |
+| Change speed | Serial keys `+` / `-` |
 
 - **Speed, not position:** the gyro's turning speed is rotated into the room frame with the Game Rotation Vector (`point_right_dps`, `point_up_dps` in `imu.c`). Rolling the wrist does not move the cursor. There is no fixed center, which is why there is a clutch.
-- **Counts:** below 4 deg/s nothing moves (hides tremor); faster turns move further (×2 at 120 deg/s); 12 counts per degree; leftover fractions carry to the next tick.
+- **Counts:** below 4 deg/s nothing moves (hides tremor); faster turns move further (×2 at 120 deg/s); 12 counts per degree at start-up (`+` / `-` change it live; put the value you like in `MOUSE_COUNTS_PER_DEG`); leftover fractions carry to the next tick.
+- **Scroll:** the thumb turns scrolling on above a bend of 150 and off below 90. While on, the up/down tilt speed becomes wheel steps (0.15 steps per degree, below 8 deg/s nothing). The mouse report has a wheel byte, so after flashing this version for the first time remove "ASL Glove" from the computer's Bluetooth list and pair again. Starting or stopping a scroll drops the waiting movement like a click does.
 - **Buttons:** a finger presses above a bend of 150 and releases below 90, so it can't chatter. The button stays down in every report while held (`ble_hid_mouse_hold()`), so drag works. Leaving mouse mode releases all buttons.
 - **Steady clicks:** movement is sent 80 ms late; a press or release throws away the movement still waiting (the nudge from bending the finger) and freezes the cursor for 150 ms.
-- **Serial:** `MOUSE point right +12.3 up -4.1 deg/s  L- ...` (L / R = buttons down, CLUTCH, FREEZE) and a `# MOUSE buttons:` line on every press or release. The test keys `i` `j` `k` `l` and `[` `]` still work.
+- **Serial:** `MOUSE point right +12.3 up -4.1 deg/s  L- ...` (L / R = buttons down, CLUTCH, SCROLL, FREEZE, then the current speed) and a `# MOUSE buttons:` / `# MOUSE scroll` line on every change. The test keys `i` `j` `k` `l` and `[` `]` still work.
 
 ### LED patterns
 
@@ -170,7 +174,7 @@ Press MODE (or `m`) and point the hand at the screen like a laser pointer.
 | --- | --- |
 | Start-up | ADC and IMU status; "ADC NOT FOUND" / "IMU NOT FOUND" while one is missing |
 | ASL KEYBOARD | Top right: `BT` (Bluetooth ready) or `--`, then IMU (still) or MOVE; the candidate letter, large; NO MATCH, HOLD... or TYPED; a match bar (fuller = closer to the letter); the last 20 typed letters |
-| MOUSE | Left / right button state; CLUTCH (paused) or "point to move" |
+| MOUSE | Left / right button state; CLUTCH (paused), SCROLL: tilt, or "point to move" |
 | CALIBRATE | Step 1/2 or 2/2; EXTEND, MAKE FIST or HOLD; countdown; "CAL btn = cancel" |
 | RECORD LETTER | TYPE KEY, FORM X or HOLD X; countdown |
 | Result banner (1.5 s) | CAL DONE, CAL FAILED, CANCELLED, SAVED L, TIMED OUT, ADC ERROR |
@@ -218,13 +222,18 @@ Orientation is on: every template includes gravity, `GESTURE_GRAVITY_WEIGHT = 8`
 | `FLICK_OPEN_MAX` (per finger) | 140 110 110 150 110 | Many `hand not open` (raise that finger) | Flicks fire from non-open hands |
 | `FLICK_KEYS_ENABLED` | true | — | Set false to turn flick keys off |
 
-| `MOUSE_COUNTS_PER_DEG` | 12 | Cursor too slow | Cursor too fast |
+| `MOUSE_COUNTS_PER_DEG` | 12 | Cursor too slow | Cursor too fast (or try `+` / `-` live first) |
 | `MOUSE_DEADZONE_DPS` | 4 deg/s | Cursor creeps while the hand is still | Slow aiming feels sticky |
 | `MOUSE_ACCEL_DPS` | 120 (0 = off) | Long moves need too much arm | Fast moves overshoot |
 | `MOUSE_PRESS_BEND` / `MOUSE_RELEASE_BEND` | 150 / 90 | Clicks fire by accident | Clicks are missed or double clicks are slow |
 | `MOUSE_DELAY_TICKS` / `MOUSE_CLICK_FREEZE_TICKS` | 8 / 15 (80 / 150 ms) | Clicks land off target | Cursor feels laggy or sticks after a click |
 | `MOUSE_INVERT_Y` | false | — | Set true if tilting up should move the cursor down |
-| `MOUSE_LEFT_FINGER` / `MOUSE_RIGHT_FINGER` / `MOUSE_CLUTCH_FINGER` | INDEX / MIDDLE / PINKY | — | Move a function to another finger |
+| `MOUSE_LEFT_FINGER` / `MOUSE_RIGHT_FINGER` / `MOUSE_CLUTCH_FINGER` / `MOUSE_SCROLL_FINGER` | INDEX / MIDDLE / PINKY / THUMB | — | Move a function to another finger |
+| `MOUSE_SCROLL_PRESS_BEND` / `MOUSE_SCROLL_RELEASE_BEND` | 150 / 90 | Scrolling turns on by accident (relaxed thumb reads high) | Scrolling is hard to start |
+| `MOUSE_SCROLL_STEPS_PER_DEG` | 0.15 | Scrolling too slow | Scrolling too fast |
+| `MOUSE_SCROLL_DEADZONE_DPS` | 8 deg/s | Page creeps while scrolling | Small tilts don't scroll |
+| `MOUSE_SCROLL_INVERT` | false | — | Set true if scrolling goes the wrong way |
+| `MOUSE_GAIN_STEP` / `_MIN` / `_MAX` | 1.25 / 2 / 60 | — | Change how much `+` / `-` change the speed |
 
 The most reliable way to set the threshold: switch to CSV (`o`), sign each letter several times and also relax or move between letters, then plot `best_dist` and put the threshold in the gap between the two groups.
 
@@ -261,23 +270,25 @@ Each flex sensor sits in a voltage divider with its resistor. The finger-to-inpu
 
 ## Known limits and next steps
 
-The next milestone is real per-letter templates recorded on the finished glove; the code needs no structural change for it.
+21 letters are recorded on the finished glove. M and N were recorded but removed: they were only about 3,000 apart (A–S, the closest pair kept, is about 6,100) so the glove could almost never tell them apart.
 
 **Limits today**
 
 - Calibration and recorded letters are lost on reset until pasted into `config.h`. Saving them to the Pico's flash would remove that step.
-- Five flex sensors cannot separate letters that differ only by thumb position (A, S, E, M, N, T) or finger spread (U, V, R).
+- Five flex sensors cannot separate letters that differ only by thumb position (A, S, E, M, N, T) or finger spread (U, V, R). M and N are left out for this reason; A–S is the weakest pair kept.
 - Letters with motion (J, Z) need a gyro-based motion check that is not written yet.
-- The closest pair of recorded letters is V–W (they differ only in the ring finger); W must be recorded with the ring finger fully straight.
+- V–W (about 6,800) differ only in the ring finger; W must be recorded with the ring finger fully straight.
+- In some letters a finger that should be straight reads partly bent while its neighbors are bent (index in L, B, D, K; pinky in Y). That is sensor bowing; better mounting will separate letters more than any software change.
+- After recalibrating, the templates no longer match exactly (they are on the calibrated 0–255 scale). Either re-record the letters or rescale them from the old to the new calibration (0 and 255 stay as they are).
 - Flex sensors must be anchored at the knuckle end only, with the tip free to slide in a sleeve; a sensor held at both ends bows when the finger straightens and its calibration span shrinks.
 - The IMU stillness timing (`STILL_MS` in `imu.c`) is 50 ms; raise it if letters confirm while the hand is still settling.
 - A lost IMU pauses the glove until reset; there is no reconnect by design.
 
 **Next steps, in order**
 
-1. Test L, V, W, H, O, T on the glove; tune `GESTURE_MAX_DISTANCE` and the gravity weight from CSV data.
-2. Add the letters with clear finger patterns (B, C, D, F, I, K, U, Y), then the orientation letters G, P, Q.
-3. Add J and Z with a motion check on top of I and D.
-4. Mouse mode extras: scrolling and a mouse-mode recenter gesture.
+1. Fix the flex mounting so straight fingers read near 0 in every letter, then re-record the letters that show it (L, B, D, K, Y).
+2. Tune `GESTURE_MAX_DISTANCE` and the gravity weight from CSV data with all 21 letters.
+3. Add U if it can be told apart from V; add J and Z with a motion check on top of I and D.
+4. Optional: a held pose to switch modes without the MODE button.
 
-**Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. `cpp-final` (branch `cpp-version`) = last C++ version; after that `main` is plain C · `ble-v1` = Bluetooth LE keyboard + mouse merged (IMU required) · `flick-keys-v1` = space / period / Enter / Backspace from wrist flicks · `mouse-v1` = air mouse (point to move, finger buttons, clutch). To go back, run `git checkout <tag> -- .` in the project folder. The original C prototype (`legacyC_V1/`) was removed from `main` but is still in every tag up to `ble-v1` (`git checkout ble-v1 -- legacyC_V1`).
+**Version history** (git tags): `flex-baseline` = flex sensors only · `letters-lvw` = L, V, W recognition · `asl-keyboard-v1` / `imu-c-version` = ASL keyboard mode with the IMU code in C · `imu-cpp-version` = IMU code converted to C++ · `pre-display` = before the OLED · `display-v1` = OLED screens added. `cpp-final` (branch `cpp-version`) = last C++ version; after that `main` is plain C · `ble-v1` = Bluetooth LE keyboard + mouse merged (IMU required) · `flick-keys-v1` = space / period / Enter / Backspace from wrist flicks · `mouse-v1` = air mouse (point to move, finger buttons, clutch) · `mouse-scroll-v1` = thumb + tilt scrolling, `+` / `-` speed keys, 21 letters. To go back, run `git checkout <tag> -- .` in the project folder. The original C prototype (`legacyC_V1/`) was removed from `main` but is still in every tag up to `ble-v1` (`git checkout ble-v1 -- legacyC_V1`).

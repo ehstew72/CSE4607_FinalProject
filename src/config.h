@@ -61,12 +61,13 @@ static const uint8_t FINGER_CHANNELS[NUM_FINGERS] = {   4,    3,     2,    1,   
 // =============================================================================
 // Measured on the assembled glove (2026-12-08; 47k divider resistors, 69k on the ring), re-calibrated
 // on the imu-experiment branch after repositioning the sensors (base anchored, tip free).
+// Re-calibrated 2026-12-13 (index span 23 -> 46); templates rescaled to match.
 static const flex_calibration_t FLEX_CALIBRATION[NUM_FINGERS] = {
-    { 102, 142 },   // THUMB   (span 40)
-    { 127, 150 },   // INDEX   (span 23)
-    { 110, 149 },   // MIDDLE  (span 39)
-    { 112, 148 },   // RING    (span 36)
-    { 110, 162 },   // PINKY   (span 52)
+    {  99, 140 },   // THUMB   (span 41)
+    { 113, 159 },   // INDEX   (span 46)
+    {  99, 155 },   // MIDDLE  (span 56)
+    { 106, 149 },   // RING    (span 43)
+    { 120, 165 },   // PINKY   (span 45)
 };
 
 // =============================================================================
@@ -82,12 +83,27 @@ static const flex_calibration_t FLEX_CALIBRATION[NUM_FINGERS] = {
 // V-W / V-H (H is V turned sideways - gravity tells them apart).
 static const gesture_template_t GESTURE_TEMPLATES[] = {
     //       THUMB INDEX MIDDLE RING PINKY   GX   GY   GZ
-    { 'L', {   63,    0,   246,  212,  235,   13,  78, 148 } },
-    { 'V', {  108,    0,     2,  177,  220,   11,  88, 157 } },
-    { 'W', {  101,    0,     0,  134,  220,   10,  88, 155 } },
-    { 'H', {  140,    0,     0,  162,  205,  103,   7, 161 } },
-    { 'O', {   70,   55,   137,   93,  127,    3, 102, 133 } },
-    { 'T', {  172,  177,   215,  212,  255,    1, 130, 118 } },
+    { 'L', {    0,   65,   209,  237,  232,    6,  96, 151 } },
+    { 'V', {  118,    0,     0,  159,  152,    7, 104, 159 } },
+    { 'W', {  121,    0,     0,  126,  226,    6,  96, 151 } },
+    { 'H', {  155,    0,     0,  171,  180,  103,   7, 161 } },
+    { 'O', {   93,  182,   154,  174,  124,    1, 124, 139 } },
+    { 'T', {  120,  194,   136,  148,  238,    2, 148, 118 } },
+    { 'A', {  110,  255,   255,  231,  229,    2, 120, 116 } },
+    { 'B', {  236,  100,    31,   94,   22,    1, 117, 133 } },
+    { 'C', {   63,  161,   159,  142,    0,    6, 123, 163 } },
+    { 'E', {  211,  187,   203,  178,  176,    1, 128, 112 } },
+    { 'F', {   75,  177,     0,   77,    0,    2, 119, 121 } },
+    { 'G', {  111,  116,   214,  219,  255,  103,   4, 128 } },
+    { 'D', {   68,  125,   177,  217,  181,    6, 117, 165 } },
+    { 'I', {  111,  198,   200,  171,    0,    1, 139, 118 } },
+    { 'K', {   25,   66,     4,  160,  170,    2, 108, 131 } },
+    { 'P', {   81,    0,    87,  165,  222,  121, 136, 254 } },
+    { 'Q', {   80,    0,   200,  220,  255,  138, 168, 246 } },
+    { 'R', {  136,  110,   103,  154,  221,    0, 119, 124 } },
+    { 'S', {  124,  255,   205,  195,  255,    2, 146, 123 } },
+    { 'X', {  255,  200,   168,  213,  255,    6, 105, 159 } },
+    { 'Y', {   12,  205,   143,  142,  113,    2, 112, 121 } },
 };
 
 // Weights in quarters: 4 = x1.0, 2 = x0.5, 0 = ignore.
@@ -143,7 +159,12 @@ static const uint8_t FLICK_OPEN_MAX[NUM_FINGERS] = {   140,  110,   110,  150,  
 // so there is no fixed "center": use the clutch to re-center your arm.
 // Rolling the wrist does not move the cursor (room frame, see imu.h).
 // =============================================================================
-#define MOUSE_COUNTS_PER_DEG    12.0f   // cursor counts per degree turned (speed)
+#define MOUSE_COUNTS_PER_DEG    12.0f   // cursor counts per degree turned (speed at startup)
+// Serial keys + / - change the speed live (x MOUSE_GAIN_STEP each press,
+// kept between MIN and MAX). Put the value you like back in MOUSE_COUNTS_PER_DEG.
+#define MOUSE_GAIN_STEP         1.25f
+#define MOUSE_GAIN_MIN          2.0f
+#define MOUSE_GAIN_MAX          60.0f
 #define MOUSE_DEADZONE_DPS      4.0f    // turning slower than this = no movement (hides hand tremor)
 #define MOUSE_ACCEL_DPS         120.0f  // faster turns move further: x2 at this speed (0 = off)
 #define MOUSE_INVERT_Y          false   // true = tilting up moves the cursor down
@@ -157,6 +178,14 @@ static const uint8_t FLICK_OPEN_MAX[NUM_FINGERS] = {   140,  110,   110,  150,  
 // Clutch: while this finger is bent, the cursor stays put (re-center your arm).
 #define MOUSE_CLUTCH_FINGER     PINKY
 #define MOUSE_CLUTCH_BEND       150
+// Scroll: while this finger is bent, the cursor stays put and tilting the hand
+// up/down scrolls (wheel steps; 1 step = about 3 lines on most computers).
+#define MOUSE_SCROLL_FINGER     THUMB
+#define MOUSE_SCROLL_PRESS_BEND   150   // filtered bend at which scrolling starts
+#define MOUSE_SCROLL_RELEASE_BEND 90    // ...and stops
+#define MOUSE_SCROLL_STEPS_PER_DEG 0.15f // wheel steps per degree tilted (scroll speed)
+#define MOUSE_SCROLL_DEADZONE_DPS  8.0f // tilting slower than this = no scrolling
+#define MOUSE_SCROLL_INVERT     false   // true = tilting up scrolls down
 // Bending a finger nudges the hand, which would move the cursor off what you
 // click. So movement is sent MOUSE_DELAY_TICKS late, and a press or release
 // throws away the movement still waiting (the nudge) and freezes the cursor

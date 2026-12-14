@@ -48,6 +48,10 @@ bool ble_hid_type(char c);
 // Returns false if not READY.
 bool ble_hid_mouse_move(int dx, int dy);
 
+// Add scroll-wheel steps (+ = scroll up, - = down). Added up like movement,
+// up to 127 per report. Returns false if not READY.
+bool ble_hid_mouse_scroll(int wheel);
+
 // Queue a click (press + release) of BLE_HID_BUTTON_* buttons.
 // Returns false if not READY.
 bool ble_hid_mouse_click(uint8_t buttons);
