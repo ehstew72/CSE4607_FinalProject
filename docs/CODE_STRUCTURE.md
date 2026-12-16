@@ -241,32 +241,36 @@ The most reliable way to set the threshold: switch to CSV (`o`), sign each lette
 
 Everything runs at 3.3 V; nothing connects to VBUS or 5 V. The ADC, IMU and OLED share one I2C bus, so SDA goes to SDA and SCL to SCL on every board. All pins are set in `config.h`.
 
+![Glove wiring: Pico 2 W, the three I2C boards on STEMMA QT, flex-sensor dividers and buttons](images/wiring.png)
+
+The ADC is wired to the Pico with a STEMMA QT to jumper cable (GND pin 38, 3V3 pin 36, SDA pin 21, SCL pin 22). The other boards chain off the ADC's second STEMMA QT port: ADC → IMU → OLED. Only the IMU's RST needs its own wire. Wire colours in the diagram follow STEMMA QT: red 3.3 V, black GND, blue SDA, yellow SCL.
+
 | Part | Signal | Pico 2 W pin | Required? |
 | --- | --- | --- | --- |
-| ADS7830 ADC | VIN / GND | 3V3(OUT) pin 36 / any GND | Yes |
-| ADS7830 ADC | SDA / SCL | GP16 (pin 21) / GP17 (pin 22) | Yes |
+| ADS7830 ADC | VIN / GND | 3V3(OUT) pin 36 / GND pin 38 (STEMMA QT cable) | Yes |
+| ADS7830 ADC | SDA / SCL | GP16 (pin 21) / GP17 (pin 22) (STEMMA QT cable) | Yes |
 | ADS7830 ADC | AD0, AD1 to GND | address 0x48 | Yes |
-| BNO085 IMU | VIN / GND | 3V3 / GND | Yes |
-| BNO085 IMU | SDA / SCL | GP16 / GP17, shared with the ADC | Yes |
+| BNO085 IMU | VIN / GND | 3V3 / GND (STEMMA QT from the ADC) | Yes |
+| BNO085 IMU | SDA / SCL | GP16 / GP17 (STEMMA QT from the ADC) | Yes |
 | BNO085 IMU | RST | GP5 (pin 7) — required for the IMU to start | Yes |
 | BNO085 IMU | SA0 low or open | address 0x4A | Yes |
-| OLED (SSD1306 128×64) | VIN / GND | 3V3 / GND | No (serial output only) |
-| OLED (SSD1306 128×64) | SDA / SCL | GP16 / GP17, shared (STEMMA QT cable works) | No |
+| OLED (SSD1306 128×64) | VIN / GND | 3V3 / GND (STEMMA QT from the IMU) | No (serial output only) |
+| OLED (SSD1306 128×64) | SDA / SCL | GP16 / GP17 (STEMMA QT from the IMU) | No |
 | OLED (SSD1306 128×64) | ADDR jumper left as shipped | address 0x3D (0x3C also tried) | With the OLED |
 | CAL button | button to GND | GP15 (pin 20), GND pin 18 | No (key `c`) |
 | MODE button | button to GND | GP14 (pin 19), GND pin 18 | No (key `m`) |
 
 Buttons need no resistor; the code turns on the Pico's internal pull-up.
 
-| Finger | ADS7830 input |
-| --- | --- |
-| Thumb | A4 |
-| Index | A3 |
-| Middle | A2 |
-| Ring | A1 |
-| Pinky | A0 |
+| Finger | ADS7830 input | Resistor to 3.3 V |
+| --- | --- | --- |
+| Thumb | A4 | 22 kΩ |
+| Index | A3 | 22 kΩ |
+| Middle | A2 | 22 kΩ |
+| Ring | A1 | 22 kΩ + 47 kΩ in series (69 kΩ) |
+| Pinky | A0 | 22 kΩ |
 
-Each flex sensor sits in a voltage divider with its resistor. The finger-to-input map is `FINGER_CHANNELS` in `config.h`.
+Each finger is a voltage divider: the resistor runs from 3.3 V to the ADC input, and the flex sensor from the input to GND, so the reading rises as the finger bends. The dividers take 3.3 V and GND from the ADC board's VIN and GND pins. The finger-to-input map is `FINGER_CHANNELS` in `config.h`.
 
 ## Known limits and next steps
 
