@@ -179,7 +179,7 @@ Press MODE (or `m`) and point the hand at the screen like a laser pointer.
 | Result banner (1.5 s) | CAL DONE, CAL FAILED, CANCELLED, ADC ERROR |
 | PAUSED | IMU lost; stays until reset |
 
-The screen turns off after 60 s with no activity and wakes on the next letter, mode change or calibration. At boot the serial output also lists every I2C address found (expected: 0x48 ADC, 0x4A IMU; the OLED is checked separately at 0x3D or 0x3C).
+The screen stays on (`DISPLAY_ALWAYS_ON true` in `config.h`). Set it to `false` to turn the screen off after `DISPLAY_SLEEP_MS` (60 s) with no activity; it then wakes on the next letter, mode change or calibration. At boot the serial output also lists every I2C address found (expected: 0x48 ADC, 0x4A IMU; the OLED is checked separately at 0x3D or 0x3C).
 
 ## Common tasks
 

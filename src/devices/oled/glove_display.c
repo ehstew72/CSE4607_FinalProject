@@ -145,9 +145,10 @@ void glove_display_service(glove_display_t *gd)
 
     uint32_t now = now_ms();
 
-    // Turn the panel off after a while with no activity (saves power and
-    // avoids OLED burn-in). Any new activity wakes it in glove_display_update().
-    if (!gd->asleep && DISPLAY_SLEEP_MS > 0 && now - gd->last_activity_ms >= DISPLAY_SLEEP_MS) {
+    // Unless DISPLAY_ALWAYS_ON, turn the panel off after a while with no
+    // activity (saves power and avoids OLED burn-in). Any new activity wakes
+    // it in glove_display_update().
+    if (!DISPLAY_ALWAYS_ON && !gd->asleep && now - gd->last_activity_ms >= DISPLAY_SLEEP_MS) {
         ssd1306_set_power(gd->oled, false);
         gd->asleep = true;
         return;

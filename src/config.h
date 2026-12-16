@@ -36,7 +36,8 @@
 #define DISPLAY_HEIGHT         64   // screen layouts are designed for 64
 #define DISPLAY_ROTATE_180     false   // flip if it reads upside down on the wrist
 #define DISPLAY_FRAME_MS       100   // at most 10 redraws per second
-#define DISPLAY_SLEEP_MS       60000   // panel off after 60 s idle (0 = never)
+#define DISPLAY_ALWAYS_ON      true    // true = the screen never turns off
+#define DISPLAY_SLEEP_MS       60000   // if not always on: panel off after 60 s idle
 #define DISPLAY_BANNER_MS      1500   // "CAL DONE" etc. stay up this long
 
 // ADC input used by each finger, in finger_t order (THUMB, INDEX, MIDDLE, RING, PINKY).
