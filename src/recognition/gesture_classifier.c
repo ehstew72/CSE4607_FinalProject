@@ -1,103 +1,69 @@
-// gesture_classifier.c - Nearest-template ASL letter recognition
+// gesture_classifier.c - ASL letter recognition with a trained random forest
 #include "gesture_classifier.h"
 
-#include <stdio.h>
+#include "trained_model_data.h"
 
-// Defaults; the app normally overrides these with gesture_set_thresholds().
-#define DEFAULT_MAX_DISTANCE   20000
-#define DEFAULT_MARGIN_PERCENT 200
-#define DEFAULT_STABLE_SAMPLES 30
+#define REST_CLASS '_'   // the forest's "not a letter" class
 
-void gesture_setup(gesture_classifier_t *gc, const gesture_template_t *templates, uint8_t count)
+void gesture_setup(gesture_classifier_t *gc, uint8_t min_pct, uint8_t min_gap, uint16_t stable_samples)
 {
-    gc->count = 0;
-    for (uint8_t i = 0; i < count && i < GESTURE_MAX_TEMPLATES; i++)
-        gc->templates[gc->count++] = templates[i];
-    for (uint8_t f = 0; f < NUM_FEATURES; f++)
-        gc->weight[f] = GESTURE_WEIGHT_ONE;
-
-    gc->max_distance   = DEFAULT_MAX_DISTANCE;
-    gc->margin_percent = DEFAULT_MARGIN_PERCENT;
-    gc->stable_samples = DEFAULT_STABLE_SAMPLES;
-    gesture_reset(gc);
-}
-
-void gesture_set_thresholds(gesture_classifier_t *gc, uint32_t max_distance,
-                            uint16_t margin_percent, uint16_t stable_samples)
-{
-    gc->max_distance   = max_distance;
-    gc->margin_percent = margin_percent;
+    gc->min_pct        = min_pct;
+    gc->min_gap        = min_gap;
     gc->stable_samples = (stable_samples == 0) ? 1 : stable_samples;
-}
-
-void gesture_set_weight(gesture_classifier_t *gc, uint8_t feature, uint8_t weight)
-{
-    if (feature < NUM_FEATURES)
-        gc->weight[feature] = weight;
-}
-
-uint8_t gesture_weight(const gesture_classifier_t *gc, uint8_t feature)
-{
-    return (feature < NUM_FEATURES) ? gc->weight[feature] : 0;
+    gesture_reset(gc);
 }
 
 void gesture_reset(gesture_classifier_t *gc)
 {
-    gc->match.best               = GESTURE_NONE;
-    gc->match.best_distance      = UINT32_MAX;
-    gc->match.runner_up          = GESTURE_NONE;
-    gc->match.runner_up_distance = UINT32_MAX;
-    gc->match.accepted           = GESTURE_NONE;
+    gc->match = (gesture_match_t){ GESTURE_NONE, 0, GESTURE_NONE, 0, GESTURE_NONE };
     gc->candidate       = GESTURE_NONE;
     gc->candidate_count = 0;
     gc->stable          = GESTURE_NONE;
 }
 
-uint32_t gesture_distance(const gesture_classifier_t *gc,
-                          const uint8_t a[NUM_FEATURES], const uint8_t b[NUM_FEATURES])
+static char letter_of(int cls)
 {
-    // sum of weight x diff^2. Largest possible: 8 features x 255 (max weight)
-    // x 255^2 = 132.7 million, which fits in 32 bits. Weights are in quarters,
-    // so divide by 4 at the end (rounded) - with every weight at x1.0 this is
-    // the plain squared Euclidean distance.
-    uint32_t sum = 0;
-    for (uint8_t f = 0; f < NUM_FEATURES; f++) {
-        int32_t d = (int32_t)a[f] - (int32_t)b[f];
-        sum += (uint32_t)gc->weight[f] * (uint32_t)(d * d);
-    }
-    return (sum + GESTURE_WEIGHT_ONE / 2) / GESTURE_WEIGHT_ONE;
+    return (cls < 0 || MODEL_CLASSES[cls] == REST_CLASS) ? GESTURE_NONE : MODEL_CLASSES[cls];
+}
+
+static uint8_t vote_pct(uint16_t votes)
+{
+    return (uint8_t)((votes * 100u + MODEL_NUM_TREES / 2) / MODEL_NUM_TREES);
 }
 
 static void classify(gesture_classifier_t *gc, const uint8_t features[NUM_FEATURES])
 {
-    gesture_match_t m = { GESTURE_NONE, UINT32_MAX, GESTURE_NONE, UINT32_MAX, GESTURE_NONE };
-
-    // Closest template overall.
-    for (uint8_t i = 0; i < gc->count; i++) {
-        uint32_t d = gesture_distance(gc, features, gc->templates[i].features);
-        if (d < m.best_distance) {
-            m.best_distance = d;
-            m.best          = gc->templates[i].letter;
-        }
+    // Each tree: at a split node go left if feature <= threshold, else right,
+    // until a leaf (feature index -1), which names the tree's class.
+    uint16_t votes[MODEL_NUM_CLASSES] = { 0 };
+    for (uint16_t t = 0; t < MODEL_NUM_TREES; t++) {
+        uint16_t n = MODEL_TREE_ROOT[t];
+        while (MODEL_FEATURE[n] >= 0)
+            n = (features[MODEL_FEATURE[n]] <= MODEL_THRESHOLD[n]) ? MODEL_LEFT[n] : MODEL_RIGHT[n];
+        votes[MODEL_LEAF_CLASS[n]]++;
     }
 
-    // Closest template of a DIFFERENT letter (variants of the best letter
-    // must not count as competition).
-    for (uint8_t i = 0; i < gc->count; i++) {
-        if (gc->templates[i].letter == m.best)
-            continue;
-        uint32_t d = gesture_distance(gc, features, gc->templates[i].features);
-        if (d < m.runner_up_distance) {
-            m.runner_up_distance = d;
-            m.runner_up          = gc->templates[i].letter;
+    // Top two classes (a tie goes to the lower index, same as train.py).
+    int best = 0, second = -1;
+    for (int c = 1; c < MODEL_NUM_CLASSES; c++) {
+        if (votes[c] > votes[best]) {
+            second = best;
+            best   = c;
+        } else if (second < 0 || votes[c] > votes[second]) {
+            second = c;
         }
     }
+    if (second >= 0 && votes[second] == 0)
+        second = -1;   // no other class got a vote
 
-    // Thresholds. 64-bit maths so best_distance x margin_percent cannot overflow.
-    bool close_enough = (m.best != GESTURE_NONE) && (m.best_distance <= gc->max_distance);
-    bool unambiguous  = (uint64_t)m.runner_up_distance * 100 >= (uint64_t)m.best_distance * gc->margin_percent;
-    m.accepted = (close_enough && unambiguous) ? m.best : GESTURE_NONE;
+    gesture_match_t m;
+    m.best          = letter_of(best);
+    m.best_pct      = vote_pct(votes[best]);
+    m.runner_up     = letter_of(second);
+    m.runner_up_pct = (second < 0) ? 0 : vote_pct(votes[second]);
 
+    bool confident = m.best_pct >= gc->min_pct && m.best_pct >= m.runner_up_pct + gc->min_gap;
+    m.accepted = (m.best != GESTURE_NONE && confident) ? m.best : GESTURE_NONE;
     gc->match = m;
 }
 
@@ -133,37 +99,4 @@ const gesture_match_t *gesture_last_match(const gesture_classifier_t *gc)
 char gesture_stable_letter(const gesture_classifier_t *gc)
 {
     return gc->stable;
-}
-
-bool gesture_set_template(gesture_classifier_t *gc, char letter, const uint8_t features[NUM_FEATURES])
-{
-    uint8_t index = gc->count;
-    for (uint8_t i = 0; i < gc->count; i++) {
-        if (gc->templates[i].letter == letter) {
-            index = i;
-            break;
-        }
-    }
-    if (index >= GESTURE_MAX_TEMPLATES)
-        return false;
-
-    gc->templates[index].letter = letter;
-    for (uint8_t f = 0; f < NUM_FEATURES; f++)
-        gc->templates[index].features[f] = features[f];
-    if (index == gc->count)
-        gc->count++;
-    return true;
-}
-
-void gesture_print_templates(const gesture_classifier_t *gc)
-{
-    printf("# Gesture templates (fingers: 0 = extended, 255 = bent; gravity: 128 = 0 g):\n");
-    printf("#   static const gesture_template_t GESTURE_TEMPLATES[] = {\n");
-    printf("#       //       THUMB INDEX MIDDLE RING PINKY  GX   GY   GZ\n");
-    for (uint8_t i = 0; i < gc->count; i++) {
-        const uint8_t *v = gc->templates[i].features;
-        printf("#       { '%c', { %3u,  %3u,  %3u,   %3u, %3u,  %3u, %3u, %3u } },\n",
-               gc->templates[i].letter, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
-    }
-    printf("#   };\n");
 }

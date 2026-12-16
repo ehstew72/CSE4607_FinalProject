@@ -4,10 +4,7 @@
 //   ┌──────────────┐ ───────────► ┌──────────────┐
 //   │ ASL_KEYBOARD │              │    MOUSE     │  (air mouse: point to move, bend fingers to click)
 //   └──────────────┘ ◄─────────── └──────────────┘
-//      │   ▲   │ 'r'                  │   ▲
-//      │   │   ▼                      │   │
-//      │   │ RECORDING (template)     │   │
-//      │   │                          │   │
+//      │   ▲                          │   ▲
 //      │   └── done/error/cancel ─────┼───┘  (returns to the mode it came from)
 //      ▼                              ▼
 //   ┌──────────────────────────────────────┐
@@ -45,8 +42,7 @@
 typedef enum {
     STATE_ASL_KEYBOARD,
     STATE_MOUSE,
-    STATE_CALIBRATING,
-    STATE_RECORDING
+    STATE_CALIBRATING
 } app_state_t;
 
 typedef enum {
@@ -55,15 +51,12 @@ typedef enum {
     EVENT_CAL_BUTTON
 } app_event_t;
 
-// Sub-steps used by CALIBRATING and RECORDING.
+// Sub-steps used by CALIBRATING.
 typedef enum {
-    PHASE_WAIT_LETTER,          // RECORDING only: waiting for the letter key
-    PHASE_COUNTDOWN_STRAIGHT,   // CALIBRATING: get into the pose
+    PHASE_COUNTDOWN_STRAIGHT,   // get into the pose
     PHASE_CAPTURE_STRAIGHT,     //              averaging
     PHASE_COUNTDOWN_BENT,
-    PHASE_CAPTURE_BENT,
-    PHASE_COUNTDOWN_POSE,       // RECORDING: get into the letter's pose
-    PHASE_CAPTURE_POSE
+    PHASE_CAPTURE_BENT
 } app_phase_t;
 
 typedef struct {
@@ -91,7 +84,7 @@ typedef struct {
     float    mouse_gain;                      // cursor counts per degree (+/- keys)
 
     app_state_t state;
-    app_state_t return_state;     // where CALIBRATING / RECORDING go back to
+    app_state_t return_state;     // where CALIBRATING goes back to
     app_event_t pending_event;    // from serial keys, used on the next tick
 
     // Countdown / capture
@@ -99,10 +92,9 @@ typedef struct {
     uint16_t    phase_ticks;
     uint16_t    captured;
     uint16_t    capture_failures;
-    uint32_t    sum[NUM_FEATURES];
+    uint32_t    sum[NUM_FINGERS];
     uint8_t     straight[NUM_FINGERS];
     uint8_t     bent[NUM_FINGERS];
-    char        record_letter;
 
     // IMU lost: everything stops until reset (see app_tick)
     bool     paused;

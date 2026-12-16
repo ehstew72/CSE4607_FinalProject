@@ -110,8 +110,7 @@ int main(void)
     // Fill in every module's struct (no hardware access yet).
     ads7830_setup(&adc, I2C_PORT, ADS7830_DEFAULT_ADDRESS);
     flex_setup(&flex, &adc, FINGER_CHANNELS);
-    gesture_setup(&classifier, GESTURE_TEMPLATES,
-                  (uint8_t)(sizeof(GESTURE_TEMPLATES) / sizeof(GESTURE_TEMPLATES[0])));
+    gesture_setup(&classifier, MODEL_MIN_PCT, MODEL_MIN_GAP, GESTURE_STABLE_TICKS);
     status_led_init(&led);
     ssd1306_setup(&oled, I2C_PORT, DISPLAY_WIDTH, DISPLAY_HEIGHT);
     glove_display_setup(&display, &oled);

@@ -22,7 +22,6 @@ typedef enum {
     SCREEN_ASL,
     SCREEN_MOUSE,
     SCREEN_CALIBRATING,
-    SCREEN_RECORDING,
     SCREEN_BANNER
 } screen_t;
 
@@ -38,7 +37,7 @@ typedef struct {
     // ASL screen
     char    letter;          // candidate letter, 0 = none
     uint8_t letter_state;    // 0 = no match, 1 = holding, 2 = typed
-    uint8_t match_percent;   // 0-100, how close the best template is
+    uint8_t match_percent;   // 0-100, the best letter's share of the votes
     char    typed[22];       // tail of the typed text
 } display_model_t;
 

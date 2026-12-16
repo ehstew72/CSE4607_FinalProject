@@ -1,6 +1,6 @@
 # The Math Behind the ASL Glove
 
-Every 10 ms the glove turns five flex-sensor voltages and the IMU's gravity reading into 8 numbers, then picks the stored letter that is closest to them. This page goes through each formula in the order the code applies it, using numbers from our glove.
+Every 10 ms the glove turns five flex-sensor voltages and the IMU's gravity reading into 8 numbers, then lets a trained random forest vote on which letter they are. This page goes through each formula in the order the code applies it, using numbers from our glove.
 
 | Step | Formula | Code |
 |---|---|---|
@@ -8,8 +8,8 @@ Every 10 ms the glove turns five flex-sensor voltages and the IMU's gravity read
 | 2. Normalize | linear map using calibration | `flex_sensors.c` → `normalize()` |
 | 3. Filter | first-order IIR low-pass | `flex_sensors.c` → `flex_update()` |
 | 4. Gravity → feature | map −1 g…+1 g to 0…255 | `app_state_machine.c` → `gravity_to_feature()` |
-| 5. Compare to letters | weighted squared Euclidean distance | `gesture_classifier.c` → `gesture_distance()` |
-| 6. Accept or reject | distance threshold + runner-up margin | `gesture_classifier.c` → `classify()` |
+| 5. Vote | random forest, one vote per tree | `gesture_classifier.c` → `classify()` |
+| 6. Accept or reject | vote share + gap to the runner-up | `gesture_classifier.c` → `classify()` |
 | 7. Confirm | N identical results in a row, hand still | `gesture_classifier.c` → `gesture_update()` |
 
 ---
@@ -104,53 +104,32 @@ has stayed below **20 °/s** for **50 ms**. Letters are only confirmed while the
 
 ---
 
-## 5. Weighted squared Euclidean distance
+## 5. Random forest vote
 
-Each reading is a feature vector **x** = (thumb, index, middle, ring, pinky, g_x, g_y, g_z), all 0–255. Each stored letter is a template **t** of the same shape. Their distance is
+The feature vector **x** = (thumb, index, middle, ring, pinky, g_x, g_y, g_z), all 0–255, goes through each of the T = 30 trees in `trained_model_data.h`. At node n a tree compares one feature with a threshold:
 
-$$D(\mathbf{x}, \mathbf{t}) = \frac{1}{4} \sum_{i=1}^{8} w_i \,(x_i - t_i)^2$$
+$$x_{f(n)} \le \theta_n \;\Rightarrow\; \text{left child}, \qquad \text{else right child}$$
 
-- With every weight w_i = 4 (= ×1.0), this is the plain **squared Euclidean distance** Σ (x_i − t_i)². The glove currently uses ×1.0 for the fingers and **×2 (w = 8) for the three gravity values**, because V and H have almost the same fingers and only orientation separates them.
-- Weights are stored in quarters (4 = ×1.0, 2 = ×0.5, 0 = ignore) so everything stays in integers. Setting the three gravity weights to 0 turns orientation off.
-- **Why squared?** The ordinary Euclidean distance is √D. The square root never changes which letter is closest, so skipping it saves time. Squaring also punishes one very wrong finger much more than several slightly-off ones, which suits letters that differ by one finger.
-- **Size:** one finger completely wrong adds 255² = 65 025. The largest possible value (8 features × max weight × 255²) is 132.7 million, which fits in a 32-bit integer.
-- **Making it intuitive:** the average error per feature is
+until it reaches a leaf, which names one class c (a letter or `_`, "not a letter"). Each tree is at most 9 questions deep, so a tick costs at most 30 × 9 = 270 comparisons. The vote share of class c is
 
-$$\bar{e} = \sqrt{D / 8}$$
+$$p_c = \text{round}\left(100 \cdot \frac{\#\{\text{trees voting } c\}}{T}\right) \ \%$$
 
-**Example (a real-looking H):**
-
-| | Thumb | Index | Middle | Ring | Pinky | g_x | g_y | g_z |
-|---|---|---|---|---|---|---|---|---|
-| Reading **x** | 210 | 55 | 12 | 150 | 160 | 95 | 22 | 172 |
-| Template **H** | 218 | 46 | 0 | 141 | 168 | 89 | 15 | 169 |
-| Difference | −8 | 9 | 12 | 9 | −8 | 6 | 7 | 3 |
-| Squared | 64 | 81 | 144 | 81 | 64 | 36 | 49 | 9 |
-
-D(x, H) = 64 + 81 + 144 + 81 + 64 + 36 + 49 + 9 = **528** (average error √(528/8) ≈ 8 counts). The same reading is **27 659** from V and **37 875** from W.
+The trees, features and thresholds are learned in Python (`tools/glove_ml/train.py`, scikit-learn `RandomForestClassifier`). Features are integers, so a learned threshold such as 127.5 is stored as 127 with no change in behaviour.
 
 ---
 
-## 6. Accepting or rejecting the closest letter
+## 6. Accepting or rejecting the top letter
 
-Let D₁ be the distance to the closest letter and D₂ the distance to the closest *different* letter (other templates of the same letter do not count). The letter is accepted only if **both** hold:
+Let p₁ be the vote share of the top class and p₂ that of the runner-up. The top class is accepted only if it is a letter (not `_`) and
 
-$$D_1 \le D_{max} \qquad\text{(close enough)}$$
-
-$$D_2 \ge \frac{\text{margin}}{100} \cdot D_1 \qquad\text{(clearly better than the runner-up)}$$
+$$p_1 \ge \text{MODEL\_MIN\_PCT} \qquad\text{and}\qquad p_1 \ge p_2 + \text{MODEL\_MIN\_GAP}$$
 
 | Setting | Value | Meaning |
 |---|---|---|
-| D_max (`GESTURE_MAX_DISTANCE`) | 44 000 | average error ≤ √(44000/11) ≈ 63 counts (25 %) per feature (gravity at ×2 counts as 3 × 2 = 6 of the 11) |
-| margin (`GESTURE_MARGIN_PERCENT`) | 200 | runner-up must be at least 2× as far away |
+| `MODEL_MIN_PCT` | 40 | at least 12 of the 30 trees agree |
+| `MODEL_MIN_GAP` | 25 | at least 8 more trees than the runner-up |
 
-- The first rule rejects a relaxed hand or a pose that is not a letter.
-- The second rejects ambiguous poses halfway between two letters. Exactly halfway, D₁ = D₂, so the ratio is 1 and the letter is rejected.
-- The margin test is computed as D₂ · 100 ≥ D₁ · margin in 64-bit integers, so it cannot overflow and needs no division.
-
-**Example:** the H reading above has D₁ = 528 ≤ 44 000 ✓ and D₂ = 27 659 ≥ 2 × 528 ✓ → **accepted as H**.
-
-**Threshold when features are added.** For F features with a tolerance of e counts each, D_max ≈ F · e². That is why the threshold went from 20 000 (5 fingers, e = 63) to 32 000 (8 features) when gravity was turned on, and to 44 000 when gravity's weight was doubled (5 + 3 × 2 = 11 finger-equivalents).
+**Example:** 29 trees vote L and 1 votes V: p₁ = 97 %, p₂ = 3 %. 97 ≥ 40 ✓ and 97 ≥ 3 + 25 ✓ → **accepted as L**.
 
 ---
 
@@ -164,24 +143,19 @@ while the IMU reports the hand is still (section 4). It is typed **once**; the s
 
 ---
 
-## 8. Calibration and template recording (averaging)
+## 8. Calibration (averaging)
 
-Both average many samples to cancel noise. For n samples the rounded mean is
+Calibration averages many samples to cancel noise. For n samples the rounded mean is
 
 $$\bar{x} = \left\lfloor \frac{\sum_{j=1}^{n} x_j + n/2}{n} \right\rfloor$$
 
-- **Calibration:** n = 50 raw readings (0.5 s) with fingers straight → `straight`; 50 with a fist → `bent`. Averaging n samples reduces random noise by √n ≈ 7×. All five fingers must move at least 10 counts, otherwise the old calibration is kept.
-- **Recording a letter (`r`):** n = 50 samples of all 8 features (filtered fingers + gravity), so the template is exactly what the classifier sees.
+n = 50 raw readings (0.5 s) with fingers straight → `straight`; 50 with a fist → `bent`. Averaging n samples reduces random noise by √n ≈ 7×. All five fingers must move at least 10 counts, otherwise the old calibration is kept.
 
 ---
 
 ## 9. OLED match bar
 
-The bar on the ASL screen shows how close the pose is to the best letter:
-
-$$p = 100 \cdot \left(1 - \frac{D_1}{D_{max}}\right), \quad \text{rounded down to a multiple of 10}$$
-
-A perfect match fills the bar; anything at or beyond D_max is empty. Rounding to 10 % steps stops tiny changes from redrawing the screen.
+The bar on the ASL screen shows the top letter's vote share p₁, rounded down to a multiple of 10 (empty when `_` wins). Rounding to 10 % steps stops tiny changes from redrawing the screen.
 
 ---
 
@@ -194,9 +168,9 @@ A perfect match fills the bar; anything at or beyond D_max is empty. Rounding to
 | norm | normalized bend | 0 (straight) – 255 (bent) |
 | α | filter coefficient | 1/4 |
 | τ | filter time constant | ≈ 35 ms |
-| x, t | reading and template vectors | 8 features, 0–255 |
-| w_i | feature weight (quarters) | 4 = ×1.0 (fingers), 8 = ×2 (gravity) |
-| D | weighted squared distance | 0 = perfect match |
-| D_max | acceptance threshold | 44 000 |
-| margin | runner-up ratio | 200 % |
+| x | feature vector | 8 features, 0–255 |
+| T | trees in the forest | 30 |
+| p₁, p₂ | vote share of the top class and the runner-up | 0–100 % |
+| MODEL_MIN_PCT | minimum vote share | 40 % |
+| MODEL_MIN_GAP | minimum lead over the runner-up | 25 % |
 | N | ticks to confirm | 30 (0.3 s) |

@@ -97,7 +97,7 @@ static void render(glove_display_t *gd, const display_model_t *m)
         static const char *const STATE_TEXT[] = { "NO MATCH", "HOLD...", "TYPED" };
         ssd1306_draw_text(d, 30, 15, STATE_TEXT[m->letter_state > 2 ? 0 : m->letter_state], 1);
 
-        // Match bar: how close the pose is to the best letter.
+        // Match bar: the best letter's share of the forest votes.
         ssd1306_draw_rect(d, 30, 27, W - 32, 9);
         ssd1306_fill_rect(d, 32, 29, (W - 36) * m->match_percent / 100, 5, true);
 
@@ -114,7 +114,6 @@ static void render(glove_display_t *gd, const display_model_t *m)
         break;
 
     case SCREEN_CALIBRATING:
-    case SCREEN_RECORDING:
         draw_header(gd, m);
         ssd1306_draw_text(d, 0, 16, m->big, 2);
         ssd1306_draw_text(d, 0, 36, m->sub, 1);

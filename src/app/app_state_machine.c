@@ -18,8 +18,6 @@
 #define LED_MOUSE_OFF 900    // short blip
 #define LED_COUNT_ON  100
 #define LED_COUNT_OFF 100    // fast blink: get into position
-#define LED_WAIT_ON   250
-#define LED_WAIT_OFF  250    // waiting for a key
 #define LED_PAUSED    25     // rapid flicker (on = off = 25 ms) until reset: IMU lost
 
 static const char *const DIR_NAMES[] = {   // imu_dir_t order (imu.h)
@@ -65,7 +63,7 @@ void app_setup(app_t *app, ads7830_t *adc, flex_sensors_t *flex, gesture_classif
     app->state         = STATE_ASL_KEYBOARD;
     app->return_state  = STATE_ASL_KEYBOARD;
     app->pending_event = EVENT_NONE;
-    app->phase         = PHASE_WAIT_LETTER;
+    app->phase         = PHASE_COUNTDOWN_STRAIGHT;
     app->stream_output = true;
     app->banner_until  = nil_time;
     app->ble_state_shown = -1;
@@ -73,12 +71,6 @@ void app_setup(app_t *app, ads7830_t *adc, flex_sensors_t *flex, gesture_classif
 
 void app_begin(app_t *app)
 {
-    gesture_set_thresholds(app->classifier, GESTURE_MAX_DISTANCE, GESTURE_MARGIN_PERCENT, GESTURE_STABLE_TICKS);
-    for (uint8_t f = 0; f < NUM_FINGERS; f++)
-        gesture_set_weight(app->classifier, f, GESTURE_FINGER_WEIGHT);
-    gesture_set_weight(app->classifier, FEAT_GRAV_X, GESTURE_GRAVITY_WEIGHT);
-    gesture_set_weight(app->classifier, FEAT_GRAV_Y, GESTURE_GRAVITY_WEIGHT);
-    gesture_set_weight(app->classifier, FEAT_GRAV_Z, GESTURE_GRAVITY_WEIGHT);
     flick_setup(&app->flick, FLICK_MIN_DPS, FLICK_END_DPS, FLICK_DOMINANCE_PERCENT,
                 FLICK_MAX_TICKS, FLICK_COOLDOWN_TICKS);
 
@@ -92,8 +84,8 @@ void app_begin(app_t *app)
 
 static void enter_state(app_t *app, app_state_t next)
 {
-    // Remember which mode to come back to after calibration / recording.
-    if ((next == STATE_CALIBRATING || next == STATE_RECORDING) &&
+    // Remember which mode to come back to after calibration.
+    if (next == STATE_CALIBRATING &&
         (app->state == STATE_ASL_KEYBOARD || app->state == STATE_MOUSE))
         app->return_state = app->state;
 
@@ -138,13 +130,6 @@ static void enter_state(app_t *app, app_state_t next)
         status_led_set_pattern(app->led, LED_COUNT_ON, LED_COUNT_OFF);
         printf("# --- Calibration (CAL button or 'c' again = cancel) ---\n");
         printf("# Fully EXTEND all five fingers and hold...\n");
-        break;
-
-    case STATE_RECORDING:
-        app->phase = PHASE_WAIT_LETTER;
-        status_led_set_pattern(app->led, LED_WAIT_ON, LED_WAIT_OFF);
-        printf("# --- Record letter template ---\n");
-        printf("# Type the letter to record (10 s; CAL button = cancel)...\n");
         break;
     }
 }
@@ -275,14 +260,14 @@ static void start_capture(app_t *app, app_phase_t capture_phase)
     app->phase_ticks      = 0;
     app->captured         = 0;
     app->capture_failures = 0;
-    for (uint8_t f = 0; f < NUM_FEATURES; f++)
+    for (uint8_t f = 0; f < NUM_FINGERS; f++)
         app->sum[f] = 0;
     status_led_set_pattern(app->led, 1, 0);   // solid on while capturing
     printf("#   capturing - keep holding\n");
 }
 
 // ---- ASL keyboard -----------------------------------------------------------
-// Read -> Normalize -> Filter (in app_tick) -> distance -> closest -> threshold
+// Read -> Normalize -> Filter (in app_tick) -> forest votes -> threshold
 // -> stable (+ IMU still) -> type the letter.
 static void tick_asl(app_t *app, app_event_t ev, bool have_sample)
 {
@@ -487,69 +472,6 @@ static void tick_calibration(app_t *app, app_event_t ev, bool have_sample)
     }
 }
 
-// ---- Template recording -------------------------------------------------------
-static void finish_recording(app_t *app)
-{
-    uint8_t v[NUM_FEATURES];
-    for (uint8_t f = 0; f < NUM_FEATURES; f++)
-        v[f] = (uint8_t)((app->sum[f] + app->captured / 2) / app->captured);
-
-    if (!gesture_set_template(app->classifier, app->record_letter, v)) {
-        abort_to_previous(app, "ERROR: template table full - nothing recorded.", "TABLE FULL");
-        return;
-    }
-
-    printf("# Recorded %c (active now, lost on reset). Paste into GESTURE_TEMPLATES in config.h:\n",
-           app->record_letter);
-    printf("#     { '%c', { %3u, %3u, %3u, %3u, %3u,  %3u, %3u, %3u } },\n",
-           app->record_letter, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
-
-    enter_state(app, app->return_state);
-    status_led_flash(app->led, 1, 0, 1000);
-    char big[11];
-    snprintf(big, sizeof(big), "SAVED %c", app->record_letter);
-    show_banner(app, big, "until reset - paste");
-}
-
-static void tick_recording(app_t *app, app_event_t ev, bool have_sample)
-{
-    if (ev == EVENT_CAL_BUTTON) {
-        abort_to_previous(app, "Recording cancelled - nothing recorded.", "CANCELLED");
-        return;
-    }
-
-    switch (app->phase) {
-    case PHASE_WAIT_LETTER:                 // the letter arrives through app_handle_key()
-        if (++app->phase_ticks >= RECORD_WAIT_TICKS)
-            abort_to_previous(app, "Timed out - nothing recorded.", "TIMED OUT");
-        break;
-
-    case PHASE_COUNTDOWN_POSE:
-        if (countdown(app))
-            start_capture(app, PHASE_CAPTURE_POSE);
-        break;
-
-    case PHASE_CAPTURE_POSE: {
-        if (!have_sample) {
-            if (++app->capture_failures > MAX_CAPTURE_FAILURES)
-                abort_to_previous(app, "ERROR: ADC read failed - nothing recorded.", "ADC ERROR");
-            return;
-        }
-        // Record exactly what the classifier sees: filtered fingers + gravity.
-        uint8_t features[NUM_FEATURES];
-        build_features(app, features);
-        for (uint8_t f = 0; f < NUM_FEATURES; f++)
-            app->sum[f] += features[f];
-        if (++app->captured >= CAPTURE_TICKS)
-            finish_recording(app);
-        break;
-    }
-
-    default:
-        break;
-    }
-}
-
 // -----------------------------------------------------------------------------
 // Output
 // -----------------------------------------------------------------------------
@@ -559,13 +481,12 @@ static void print_help(void)
     printf("# ---------------------------------------------------------------\n");
     printf("# Buttons: MODE (GP%u) = ASL <-> mouse, CAL (GP%u) = calibrate/cancel\n",
            MODE_BUTTON_PIN, CAL_BUTTON_PIN);
-    printf("# Keys: m = mode, c = calibrate, r = record letter (ASL), t = templates,\n");
-    printf("#       p = calibration, x = clear text, o = text/CSV, s = pause stream,\n");
-    printf("#       z = zero IMU heading, h = this help\n");
+    printf("# Keys: m = mode, c = calibrate, p = calibration, x = clear text, o = text/CSV,\n");
+    printf("#       s = pause stream, z = zero IMU heading, h = this help\n");
     printf("# Mouse mode: point to move; bend index = left, middle = right, pinky = clutch,\n");
     printf("#   thumb = scroll (tilt up/down). + / - = cursor speed.\n");
     printf("#   Test keys: i/j/k/l = up/left/down/right, [ / ] = left/right click\n");
-    printf("# ASL line: finger raw/norm/filt | best dist  runner-up dist -> accepted [stable] | IMU [OPEN]\n");
+    printf("# ASL line: finger raw/norm/filt | best vote%%  runner-up vote%% -> accepted [stable] | IMU [OPEN]\n");
     printf("# Flick keys (ASL, hand OPEN): back of hand = '.', palm side = Enter,\n");
     printf("#   thumb side = Backspace, pinky side = space\n");
     printf("# ---------------------------------------------------------------\n");
@@ -578,7 +499,7 @@ static void print_csv_header(void)
            "norm_thumb,norm_index,norm_middle,norm_ring,norm_pinky,"
            "filt_thumb,filt_index,filt_middle,filt_ring,filt_pinky,"
            "grav_x,grav_y,grav_z,still,"
-           "best_letter,best_dist,accepted_letter,stable_letter\n");
+           "best_letter,best_pct,accepted_letter,stable_letter\n");
 }
 
 static void print_asl_line(const app_t *app)
@@ -596,7 +517,7 @@ static void print_asl_line(const app_t *app)
         for (uint8_t f = 0; f < NUM_FINGERS; f++) printf(",%u", flex_get_filtered(flex, f));
         printf(",%u,%u,%u,%u", features[FEAT_GRAV_X], features[FEAT_GRAV_Y], features[FEAT_GRAV_Z],
                (unsigned)app->imu->still);
-        printf(",%u,%lu,%u,%u\n", (unsigned)m->best, (unsigned long)m->best_distance,
+        printf(",%u,%u,%u,%u\n", (unsigned)m->best, (unsigned)m->best_pct,
                (unsigned)m->accepted, (unsigned)gesture_stable_letter(app->classifier));
         return;
     }
@@ -606,10 +527,8 @@ static void print_asl_line(const app_t *app)
         printf("%s %3u/%3u/%3u ", LABEL[f],
                flex_get_raw(flex, f), flex_get_normalized(flex, f), flex_get_filtered(flex, f));
 
-    printf("| %c %6lu  %c %6lu -> %c [%c]",
-           letter_or_dash(m->best), (unsigned long)m->best_distance,
-           letter_or_dash(m->runner_up),
-           (unsigned long)(m->runner_up_distance == UINT32_MAX ? 0 : m->runner_up_distance),
+    printf("| %c %3u%%  %c %3u%% -> %c [%c]",
+           letter_or_dash(m->best), m->best_pct, letter_or_dash(m->runner_up), m->runner_up_pct,
            letter_or_dash(m->accepted), letter_or_dash(gesture_stable_letter(app->classifier)));
 
     printf(" | g %3u %3u %3u %s%s\n", features[FEAT_GRAV_X], features[FEAT_GRAV_Y],
@@ -692,7 +611,6 @@ void app_tick(app_t *app, app_event_t ev)
     case STATE_ASL_KEYBOARD: tick_asl(app, ev, have_sample);         break;
     case STATE_MOUSE:        tick_mouse(app, ev, have_sample);       break;
     case STATE_CALIBRATING:  tick_calibration(app, ev, have_sample); break;
-    case STATE_RECORDING:    tick_recording(app, ev, have_sample);   break;
     }
 
     // 10 Hz reading stream (only in the two modes, not during calibration).
@@ -752,33 +670,9 @@ void app_handle_key(app_t *app, int key)
         }
     }
 
-    // While recording waits for its letter, the next printable key is the letter.
-    if (app->state == STATE_RECORDING && app->phase == PHASE_WAIT_LETTER) {
-        if (key <= ' ' || key >= 127)        // ignore Enter / spaces from the serial monitor
-            return;
-        char letter = (key >= 'a' && key <= 'z') ? (char)(key - 'a' + 'A') : (char)key;
-        if (letter < 'A' || letter > 'Z') {
-            abort_to_previous(app, "Not a letter - nothing recorded.", "NOT LETTER");
-            return;
-        }
-        app->record_letter = letter;
-        app->phase         = PHASE_COUNTDOWN_POSE;
-        app->phase_ticks   = 0;
-        status_led_set_pattern(app->led, LED_COUNT_ON, LED_COUNT_OFF);
-        printf("# Form the letter %c and hold...\n", letter);
-        return;
-    }
-
     switch (key) {
     case 'c': app->pending_event = EVENT_CAL_BUTTON;  break;   // same as the CAL button
     case 'm': app->pending_event = EVENT_MODE_BUTTON; break;   // same as the MODE button
-
-    case 'r':
-        if (app->state == STATE_ASL_KEYBOARD)
-            enter_state(app, STATE_RECORDING);
-        else
-            printf("# 'r' only works in ASL keyboard mode\n");
-        break;
 
     case 'o':
         app->csv_output = !app->csv_output;
@@ -793,7 +687,6 @@ void app_handle_key(app_t *app, int key)
         break;
 
     case 'p': flex_print_calibration(app->flex);        break;
-    case 't': gesture_print_templates(app->classifier); break;
 
     case 'x':
         app->typed_len = 0;
@@ -867,10 +760,9 @@ static void update_display(app_t *app)
         else
             m.letter_state = (gesture_stable_letter(app->classifier) == match->accepted) ? 2 : 1;
 
-        // Match bar, in 10% steps so small jitter does not redraw the screen.
-        uint32_t pct = 0;
-        if (match->best != GESTURE_NONE && match->best_distance < GESTURE_MAX_DISTANCE)
-            pct = 100 - (uint32_t)((uint64_t)match->best_distance * 100 / GESTURE_MAX_DISTANCE);
+        // Match bar = the best letter's share of the votes, in 10% steps so
+        // small jitter does not redraw the screen.
+        uint8_t pct = (match->best != GESTURE_NONE) ? match->best_pct : 0;
         m.match_percent = (uint8_t)(pct / 10 * 10);
 
         // Last 20 typed characters + a cursor.
@@ -923,28 +815,6 @@ static void update_display(app_t *app)
         }
         break;
 
-    case STATE_RECORDING:
-        m.screen = SCREEN_RECORDING;
-        snprintf(m.title, sizeof(m.title), "RECORD LETTER");
-        snprintf(m.hint, sizeof(m.hint), "CAL btn = cancel");
-        switch (app->phase) {
-        case PHASE_WAIT_LETTER:
-            snprintf(m.big, sizeof(m.big), "TYPE KEY");
-            snprintf(m.sub, sizeof(m.sub), "letter on keyboard");
-            break;
-        case PHASE_COUNTDOWN_POSE:
-            snprintf(m.big, sizeof(m.big), "FORM %c", app->record_letter);
-            snprintf(m.sub, sizeof(m.sub), "get into position");
-            m.countdown = seconds_left(app);
-            break;
-        case PHASE_CAPTURE_POSE:
-            snprintf(m.big, sizeof(m.big), "HOLD %c", app->record_letter);
-            snprintf(m.sub, sizeof(m.sub), "capturing");
-            break;
-        default:
-            break;
-        }
-        break;
     }
 
     glove_display_update(app->display, &m);
