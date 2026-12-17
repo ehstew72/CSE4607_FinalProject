@@ -241,9 +241,11 @@ The most reliable way to set the threshold: switch to CSV (`o`), sign each lette
 
 Everything runs at 3.3 V; nothing connects to VBUS or 5 V. The ADC, IMU and OLED share one I2C bus, so SDA goes to SDA and SCL to SCL on every board. All pins are set in `config.h`.
 
-![Glove wiring: Pico 2 W, the three I2C boards on STEMMA QT, flex-sensor dividers and buttons](images/wiring.png)
+![Glove schematic: Pico 2 W, the I2C bus to the ADC, IMU and OLED, the five flex-sensor dividers and the two buttons](images/schematic.png)
 
-The ADC is wired to the Pico with a STEMMA QT to jumper cable (GND pin 38, 3V3 pin 36, SDA pin 21, SCL pin 22). The other boards chain off the ADC's second STEMMA QT port: ADC → IMU → OLED. Only the IMU's RST needs its own wire. Wire colours in the diagram follow STEMMA QT: red 3.3 V, black GND, blue SDA, yellow SCL.
+In the schematic, the small numbers on the Pico's wires are its physical header pins. Every +3V3 symbol is the Pico's 3V3(OUT) and every ground symbol is GND. The `IMU_RST` labels are one wire, from GP5 to the IMU's RST. The ADC's AD0 and AD1 are tied to GND, which sets its address to 0x48.
+
+Physically, the ADC is wired to the Pico with a STEMMA QT to jumper cable (GND pin 38, 3V3 pin 36, SDA pin 21, SCL pin 22). The other boards chain off the ADC's second STEMMA QT port: ADC → IMU → OLED. Only the IMU's RST needs its own wire.
 
 | Part | Signal | Pico 2 W pin | Required? |
 | --- | --- | --- | --- |
